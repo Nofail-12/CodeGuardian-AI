@@ -62,6 +62,10 @@ class Repository(Base):
     installation: Mapped["GitHubInstallation"] = relationship(
         back_populates="repositories",
     )
+    pull_requests: Mapped[list["PullRequest"]] = relationship(
+    back_populates="repository",
+    cascade="all, delete-orphan",
+    )
 
     def __init__(self, **kwargs):
         kwargs.setdefault("id", uuid.uuid4())
