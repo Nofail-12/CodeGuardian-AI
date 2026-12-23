@@ -43,6 +43,19 @@ class Settings(BaseSettings):
         repr=False,
     )
 
+        # JWT authentication
+    JWT_SECRET_KEY: str = Field(
+        default="",
+        repr=False,
+    )
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+
+    # GitHub OAuth
+    GITHUB_REDIRECT_URI: str = (
+        "http://127.0.0.1:8000/api/v1/auth/callback"
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,0 +1,170 @@
+
+import httpx
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import create_access_token
+from app.services.github_oauth_service import GitHubOAuthService
+from app.services.user_service import UserService
+
+
+router = APIRouter(
+    prefix="/auth",
+    tags=["Authentication"],
+)
+
+
+def oauth_error(detail: str, status_code: int = 400):
+    """Return an OAuth error and clear the temporary state cookie."""
+
+    response = JSONResponse(
+        status_code=status_code,
+        content={"detail": detail},
+    )
+
+    response.delete_cookie(
+        key="oauth_state",
+        path="/api/v1/auth",
+    )
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
+
+
+@router.get("/github")
+def github_login():
+    """Start GitHub OAuth authentication."""
+
+    try:
+        state = GitHubOAuthService.generate_state()
+
+        authorization_url = (
+            GitHubOAuthService.get_authorization_url(state)
+        )
+
+        response = RedirectResponse(
+            url=authorization_url,
+            status_code=302,
+        )
+
+        response.set_cookie(
+            key="oauth_state",
+            value=state,
+            httponly=True,
+            secure=False,
+            samesite="lax",
+            max_age=600,
+            path="/api/v1/auth",
+        )
+
+        return response
+
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=str(exc),
+        ) from exc
+
+
+@router.get("/callback")
+async def github_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    oauth_state: str | None = Cookie(default=None),
+    db: Session = Depends(get_db),
+):
+    """Handle GitHub OAuth callback and authenticate the user."""
+
+    # Validate OAuth state to prevent CSRF attacks.
+    if not GitHubOAuthService.verify_state(state, oauth_state):
+        return oauth_error("Invalid or expired OAuth state.")
+
+    if error:
+        return oauth_error("GitHub authorization was not completed.")
+
+    if not code:
+        return oauth_error("Authorization code is missing.")
+
+    try:
+        # Exchange authorization code for GitHub access token.
+        github_token = await GitHubOAuthService.exchange_code(code)
+
+        # Retrieve GitHub account information.
+        profile = await GitHubOAuthService.get_github_user(
+            github_token
+        )
+
+        github_user_id = profile.get("id")
+        github_username = profile.get("login")
+
+        if not isinstance(github_user_id, int) or not github_username:
+            return oauth_error("Invalid GitHub profile information.", 502)
+
+        email = await GitHubOAuthService.get_primary_email(
+            github_token
+        )
+
+        # Find an existing user or create a new account.
+        user_service = UserService(db)
+
+        user = user_service.get_user_by_github_id(
+            github_user_id
+        )
+
+        if user:
+            user = user_service.update_user(
+                user,
+                github_username=github_username,
+                email=email if email else user.email,
+                avatar_url=profile.get("avatar_url") or user.avatar_url,
+            )
+        else:
+            user = user_service.create_user(
+                github_user_id=github_user_id,
+                github_username=github_username,
+                email=email,
+                avatar_url=profile.get("avatar_url"),
+            )
+
+        # Generate our application's JWT.
+        access_token = create_access_token(user.id)
+
+        response = JSONResponse(
+            content={
+                "message": "GitHub authentication successful.",
+                "access_token": access_token,
+                "token_type": "bearer",
+                "user": {
+                    "id": str(user.id),
+                    "github_username": user.github_username,
+                    "email": user.email,
+                    "avatar_url": user.avatar_url,
+                },
+            }
+        )
+
+        response.delete_cookie(
+            key="oauth_state",
+            path="/api/v1/auth",
+        )
+
+        response.headers["Cache-Control"] = "no-store"
+
+        return response
+
+    except httpx.HTTPError:
+        return oauth_error(
+            "Unable to communicate with GitHub. Please try again.",
+            502,
+        )
+
+    except ValueError:
+        return oauth_error(
+            "Unable to complete account authentication.",
+            400,
+        )
