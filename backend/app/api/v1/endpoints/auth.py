@@ -1,6 +1,8 @@
 
 import httpx
 
+from app.api.dependencies import get_current_user
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
@@ -168,3 +170,18 @@ async def github_callback(
             "Unable to complete account authentication.",
             400,
         )
+
+@router.get("/me")
+def get_authenticated_user(
+    current_user=Depends(get_current_user),
+):
+    """
+    Return the profile of the currently authenticated user.
+    """
+
+    return {
+        "id": str(current_user.id),
+        "github_username": current_user.github_username,
+        "email": current_user.email,
+        "avatar_url": current_user.avatar_url,
+    }
