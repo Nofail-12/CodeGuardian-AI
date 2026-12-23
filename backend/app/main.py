@@ -1,17 +1,19 @@
+
 from fastapi import FastAPI
 
 from app.api.v1.router import api_router
+from app.core.config import get_settings
+
+
+settings = get_settings()
 
 app = FastAPI(
-    title="CodeGuardian AI",
-    description=(
-        "AI-powered Code Review and "
-        "Software Testing Assistant API"
-    ),
-    version="0.1.0",
+    title=settings.APP_NAME,
+    description=settings.APP_DESCRIPTION,
+    version=settings.APP_VERSION,
 )
 
 app.include_router(
     api_router,
-    prefix="/api/v1",
+    prefix=settings.API_V1_PREFIX,
 )
