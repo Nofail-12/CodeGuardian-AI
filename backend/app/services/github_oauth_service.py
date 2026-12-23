@@ -24,6 +24,10 @@ class GitHubOAuthService:
         "https://api.github.com/repos/{owner}/{repo}/pulls"
     )
 
+    PULL_REQUEST_FILES_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/files"
+    )
+
     @staticmethod
     def generate_state() -> str:
         return secrets.token_urlsafe(32)
@@ -278,5 +282,80 @@ class GitHubOAuthService:
                     break
 
                 page += 1
-
         return pull_requests
+    @staticmethod
+    async def get_pull_request_files(
+        access_token: str,
+        owner: str,
+        repo: str,
+        pull_number: int,
+    ) -> list[dict]:
+        """
+        Retrieve changed files for a GitHub pull request.
+
+        Handles pagination automatically.
+        Patch content may be unavailable for binary or large files.
+        """
+
+        if not owner or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not repo or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(pull_number, int)
+            or isinstance(pull_number, bool)
+            or pull_number <= 0
+        ):
+            raise ValueError("Pull request number must be positive.")
+
+        files = []
+        page = 1
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        params = {
+            "per_page": 100,
+        }
+
+        url = GitHubOAuthService.PULL_REQUEST_FILES_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            pull_number=pull_number,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                request_params = {
+                    **params,
+                    "page": page,
+                }
+
+                response = await client.get(
+                    url,
+                    headers=headers,
+                    params=request_params,
+                )
+
+                response.raise_for_status()
+
+                data = response.json()
+
+                if not isinstance(data, list):
+                    raise ValueError(
+                        "GitHub returned an invalid pull request files response."
+                    )
+
+                files.extend(data)
+
+                if len(data) < 100:
+                    break
+
+                page += 1
+
+        return files

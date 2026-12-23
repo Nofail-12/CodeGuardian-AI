@@ -142,3 +142,44 @@ def test_update_pull_request(db, setup_repository):
     assert result.state == "merged"
     assert result.head_sha == "new_head"
     assert result.base_sha == "new_base"
+
+def test_get_by_id_and_connection_id(db, setup_repository):
+    pull_request = PullRequestRepository(db).create(
+        github_pr_id=uuid4().int % 2_000_000_000,
+        pr_number=10,
+        title="Add diff extraction",
+        state="open",
+        head_sha="head_123",
+        base_sha="base_123",
+        repository_id=setup_repository.id,
+    )
+
+    result = PullRequestRepository(db).get_by_id_and_connection_id(
+        pull_request.id,
+        setup_repository.oauth_connection.id,
+    )
+
+    assert result is not None
+    assert result.id == pull_request.id
+
+
+def test_get_by_id_and_connection_id_rejects_other_connection(
+    db,
+    setup_repository,
+):
+    pull_request = PullRequestRepository(db).create(
+        github_pr_id=uuid4().int % 2_000_000_000,
+        pr_number=11,
+        title="Private pull request",
+        state="open",
+        head_sha="head_456",
+        base_sha="base_456",
+        repository_id=setup_repository.id,
+    )
+
+    result = PullRequestRepository(db).get_by_id_and_connection_id(
+        pull_request.id,
+        uuid4(),
+    )
+
+    assert result is None

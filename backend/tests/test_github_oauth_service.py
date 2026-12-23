@@ -349,3 +349,180 @@ async def test_get_repository_pull_requests_rejects_invalid_response():
                 owner="test-user",
                 repo="test-repo",
             )
+
+
+@pytest.mark.anyio
+async def test_get_pull_request_files():
+    files = [
+        {
+            "filename": "app/auth.py",
+            "status": "modified",
+            "additions": 10,
+            "deletions": 3,
+            "changes": 13,
+            "patch": "@@ -1,3 +1,10 @@",
+        },
+        {
+            "filename": "tests/test_auth.py",
+            "status": "added",
+            "additions": 20,
+            "deletions": 0,
+            "changes": 20,
+            "patch": "@@ -0,0 +1,20 @@",
+        },
+    ]
+
+    mock_response = MagicMock()
+    mock_response.json.return_value = files
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_get = AsyncMock(return_value=mock_response)
+        mock_client.return_value.__aenter__.return_value.get = mock_get
+
+        result = await GitHubOAuthService.get_pull_request_files(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=12,
+        )
+
+    assert len(result) == 2
+    assert result[0]["filename"] == "app/auth.py"
+    assert result[0]["additions"] == 10
+    assert result[1]["status"] == "added"
+
+    called_url = mock_get.await_args.args[0]
+
+    assert called_url == (
+        "https://api.github.com/repos/test-user/test-repo/pulls/12/files"
+    )
+
+    assert mock_get.await_args.kwargs["params"] == {
+        "per_page": 100,
+        "page": 1,
+    }
+
+
+@pytest.mark.anyio
+async def test_get_pull_request_files_handles_pagination():
+    first_page = [
+        {
+            "filename": f"app/file_{index}.py",
+            "status": "modified",
+            "additions": 1,
+            "deletions": 0,
+        }
+        for index in range(100)
+    ]
+
+    second_page = [
+        {
+            "filename": "app/final_file.py",
+            "status": "added",
+            "additions": 5,
+            "deletions": 0,
+        }
+    ]
+
+    mock_responses = []
+
+    for page_files in [first_page, second_page]:
+        mock_response = MagicMock()
+        mock_response.json.return_value = page_files
+        mock_response.raise_for_status.return_value = None
+        mock_responses.append(mock_response)
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_get = AsyncMock(side_effect=mock_responses)
+        mock_client.return_value.__aenter__.return_value.get = mock_get
+
+        result = await GitHubOAuthService.get_pull_request_files(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=12,
+        )
+
+    assert len(result) == 101
+    assert mock_get.await_count == 2
+
+    first_call_params = mock_get.await_args_list[0].kwargs["params"]
+    second_call_params = mock_get.await_args_list[1].kwargs["params"]
+
+    assert first_call_params["page"] == 1
+    assert second_call_params["page"] == 2
+
+
+@pytest.mark.anyio
+async def test_get_pull_request_files_rejects_invalid_response():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "message": "Not Found"
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="GitHub returned an invalid pull request files response.",
+        ):
+            await GitHubOAuthService.get_pull_request_files(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                pull_number=12,
+            )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "pull_number",
+    [0, -1, True, "12"],
+)
+async def test_get_pull_request_files_rejects_invalid_pull_number(
+    pull_number,
+):
+    with pytest.raises(
+        ValueError,
+        match="Pull request number must be positive.",
+    ):
+        await GitHubOAuthService.get_pull_request_files(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=pull_number,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("owner", "repo"),
+    [
+        ("", "test-repo"),
+        ("test-user", ""),
+        (" ", "test-repo"),
+        ("test-user", " "),
+    ],
+)
+async def test_get_pull_request_files_rejects_missing_repository_details(
+    owner,
+    repo,
+):
+    with pytest.raises(ValueError):
+        await GitHubOAuthService.get_pull_request_files(
+            access_token="test_token",
+            owner=owner,
+            repo=repo,
+            pull_number=12,
+        )

@@ -1,6 +1,8 @@
 
 from uuid import UUID
 
+from app.models.repository import Repository
+
 from sqlalchemy.orm import Session
 
 from app.models.pull_request import PullRequest
@@ -74,3 +76,21 @@ class PullRequestRepository:
         self.db.flush()
 
         return pull_request
+
+    def get_by_id_and_connection_id(
+        self,
+        pull_request_id: UUID,
+        connection_id: UUID,
+    ) -> PullRequest | None:
+        return (
+            self.db.query(PullRequest)
+            .join(
+             Repository,
+             PullRequest.repository_id == Repository.id,
+            )
+            .filter(
+                PullRequest.id == pull_request_id,
+                Repository.github_oauth_connection_id == connection_id,
+            )
+            .first()
+        )
