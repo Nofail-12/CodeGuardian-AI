@@ -20,6 +20,10 @@ class GitHubOAuthService:
     EMAILS_URL = "https://api.github.com/user/emails"
     REPOSITORIES_URL = "https://api.github.com/user/repos"
 
+    PULL_REQUESTS_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/pulls"
+    )
+
     @staticmethod
     def generate_state() -> str:
         return secrets.token_urlsafe(32)
@@ -208,3 +212,71 @@ class GitHubOAuthService:
                 page += 1
 
         return repositories
+
+    @staticmethod
+    async def get_repository_pull_requests(
+        access_token: str,
+        owner: str,
+        repo: str,
+    ) -> list[dict]:
+        """
+        Retrieve all pull requests for a GitHub repository.
+
+        Includes open, closed, and merged pull requests.
+        Handles pagination automatically.
+        """
+
+        if not owner or not repo:
+            raise ValueError("Repository owner and name are required.")
+
+        pull_requests = []
+        page = 1
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        params = {
+            "state": "all",
+            "sort": "updated",
+            "direction": "desc",
+            "per_page": 100,
+        }
+
+        url = GitHubOAuthService.PULL_REQUESTS_URL.format(
+            owner=owner,
+            repo=repo,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                request_params = {
+                    **params,
+                    "page": page,
+                }
+
+                response = await client.get(
+                    url,
+                    headers=headers,
+                    params=request_params,
+                )
+
+                response.raise_for_status()
+
+                data = response.json()
+
+                if not isinstance(data, list):
+                    raise ValueError(
+                        "GitHub returned an invalid pull request response."
+                    )
+
+                pull_requests.extend(data)
+
+                if len(data) < 100:
+                    break
+
+                page += 1
+
+        return pull_requests

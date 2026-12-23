@@ -215,3 +215,137 @@ async def test_get_user_repositories_handles_pagination():
     assert len(result) == 101
     assert mock_get.await_count == 2
     assert result[-1]["private"] is True
+
+
+@pytest.mark.anyio
+async def test_get_repository_pull_requests():
+    pull_requests = [
+        {
+            "id": 12345,
+            "number": 1,
+            "title": "Add authentication",
+            "state": "open",
+            "head": {"sha": "head_sha_123"},
+            "base": {"sha": "base_sha_123"},
+            "merged_at": None,
+        },
+        {
+            "id": 12346,
+            "number": 2,
+            "title": "Fix database issue",
+            "state": "closed",
+            "head": {"sha": "head_sha_456"},
+            "base": {"sha": "base_sha_456"},
+            "merged_at": "2026-12-20T10:00:00Z",
+        },
+    ]
+
+    mock_response = MagicMock()
+    mock_response.json.return_value = pull_requests
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_get = AsyncMock(return_value=mock_response)
+        mock_client.return_value.__aenter__.return_value.get = mock_get
+
+        result = await GitHubOAuthService.get_repository_pull_requests(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+        )
+
+    assert len(result) == 2
+    assert result[0]["title"] == "Add authentication"
+    assert result[1]["merged_at"] is not None
+
+    called_url = mock_get.await_args.args[0]
+    assert called_url == (
+        "https://api.github.com/repos/test-user/test-repo/pulls"
+    )
+
+    called_params = mock_get.await_args.kwargs["params"]
+    assert called_params["state"] == "all"
+    assert called_params["per_page"] == 100
+
+
+@pytest.mark.anyio
+async def test_get_repository_pull_requests_handles_pagination():
+    first_page = [
+        {
+            "id": index,
+            "number": index,
+            "title": f"PR {index}",
+            "state": "open",
+            "head": {"sha": f"head-{index}"},
+            "base": {"sha": f"base-{index}"},
+        }
+        for index in range(1, 101)
+    ]
+
+    second_page = [
+        {
+            "id": 101,
+            "number": 101,
+            "title": "PR 101",
+            "state": "open",
+            "head": {"sha": "head-101"},
+            "base": {"sha": "base-101"},
+        }
+    ]
+
+    mock_responses = []
+
+    for pull_requests in [first_page, second_page]:
+        mock_response = MagicMock()
+        mock_response.json.return_value = pull_requests
+        mock_response.raise_for_status.return_value = None
+        mock_responses.append(mock_response)
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_get = AsyncMock(side_effect=mock_responses)
+        mock_client.return_value.__aenter__.return_value.get = mock_get
+
+        result = await GitHubOAuthService.get_repository_pull_requests(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+        )
+
+    assert len(result) == 101
+    assert mock_get.await_count == 2
+
+    first_call_params = mock_get.await_args_list[0].kwargs["params"]
+    second_call_params = mock_get.await_args_list[1].kwargs["params"]
+
+    assert first_call_params["page"] == 1
+    assert second_call_params["page"] == 2
+
+
+@pytest.mark.anyio
+async def test_get_repository_pull_requests_rejects_invalid_response():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "message": "Not Found"
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="GitHub returned an invalid pull request response.",
+        ):
+            await GitHubOAuthService.get_repository_pull_requests(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+            )
