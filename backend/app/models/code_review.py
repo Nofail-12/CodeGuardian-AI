@@ -75,6 +75,11 @@ class CodeReview(Base):
     cascade="all, delete-orphan",
     )
 
+    test_runs: Mapped[list["TestRun"]] = relationship(
+    back_populates="code_review",
+    cascade="all, delete-orphan",
+    )
+    
     def __init__(self, **kwargs):
         kwargs.setdefault("id", uuid.uuid4())
         kwargs.setdefault("status", "pending")
