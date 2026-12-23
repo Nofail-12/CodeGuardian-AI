@@ -1,6 +1,8 @@
 
+from collections.abc import Generator
+
 from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import get_settings
 
@@ -27,3 +29,13 @@ SessionLocal = sessionmaker(
 # Base class for all database models
 class Base(DeclarativeBase):
     pass
+
+
+def get_db() -> Generator[Session, None, None]:
+    """
+    Provide a database session for a request.
+
+    The session is automatically closed after use.
+    """
+    with SessionLocal() as db:
+        yield db

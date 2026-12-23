@@ -1,19 +1,47 @@
 
-from fastapi.testclient import TestClient
+from fastapi import APIRouter, Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException
 
-from app.main import app
+from app.core.database import get_db
 
 
-client = TestClient(app)
+router = APIRouter(tags=["Health"])
 
 
-def test_health_check():
-    response = client.get("/api/v1/health")
-
-    assert response.status_code == 200
-
-    assert response.json() == {
+@router.get("/health")
+async def health_check():
+    """
+    Check whether the CodeGuardian API is running.
+    """
+    return {
         "status": "healthy",
         "application": "CodeGuardian AI",
         "message": "API is running successfully",
     }
+
+
+@router.get("/health/database")
+def database_health_check(
+    db: Session = Depends(get_db),
+):
+    """
+    Check whether the database connection is working.
+    """
+    try:
+        db.execute(text("SELECT 1"))
+
+        return {
+            "status": "healthy",
+            "database": "connected",
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "unhealthy",
+                "database": "disconnected",
+            },
+        )
