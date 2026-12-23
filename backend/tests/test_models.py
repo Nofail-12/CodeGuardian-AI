@@ -1,7 +1,7 @@
 
 import uuid
 
-from app.models import User, GitHubInstallation, Repository, PullRequest, CodeReview, ReviewFinding
+from app.models import User, GitHubInstallation, Repository, PullRequest, CodeReview, ReviewFinding, GeneratedTest
 
 
 def test_user_model():
@@ -88,3 +88,16 @@ def test_review_finding_model():
     assert finding.file_path == "app/database.py"
     assert finding.start_line == 25
     assert finding.end_line == 28
+
+def test_generated_test_model():
+    generated_test = GeneratedTest(
+        code_review_id=uuid.uuid4(),
+        file_path="tests/test_auth.py",
+        test_code="def test_login():\n    assert True",
+    )
+
+    assert isinstance(generated_test.id, uuid.UUID)
+    assert generated_test.status == "generated"
+    assert generated_test.file_path == "tests/test_auth.py"
+    assert "def test_login()" in generated_test.test_code
+    assert generated_test.code_review_id is not None

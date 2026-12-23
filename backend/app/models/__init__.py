@@ -4,6 +4,7 @@ from app.models.repository import Repository
 from app.models.pull_request import PullRequest
 from app.models.code_review import CodeReview
 from app.models.review_finding import ReviewFinding
+from app.models.generated_test import GeneratedTest
 
 __all__ = [
     "User",
@@ -12,4 +13,5 @@ __all__ = [
     "PullRequest",
     "CodeReview",
     "ReviewFinding",
+    "GeneratedTest",
 ]
