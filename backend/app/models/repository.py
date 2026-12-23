@@ -47,10 +47,26 @@ class Repository(Base):
         default=False,
     )
 
-    installation_id: Mapped[uuid.UUID] = mapped_column(
+    # GitHub App installation association
+    installation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("github_installations.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey(
+            "github_installations.id",
+            ondelete="CASCADE",
+        ),
+        nullable=True,
+    )
+
+    # GitHub OAuth connection association
+    github_oauth_connection_id: Mapped[
+        uuid.UUID | None
+    ] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "github_oauth_connections.id",
+            ondelete="CASCADE",
+        ),
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -59,12 +75,22 @@ class Repository(Base):
         nullable=False,
     )
 
-    installation: Mapped["GitHubInstallation"] = relationship(
+    # Relationships
+    installation: Mapped[
+        "GitHubInstallation | None"
+    ] = relationship(
         back_populates="repositories",
     )
+
+    oauth_connection: Mapped[
+        "GitHubOAuthConnection | None"
+    ] = relationship(
+        back_populates="repositories",
+    )
+
     pull_requests: Mapped[list["PullRequest"]] = relationship(
-    back_populates="repository",
-    cascade="all, delete-orphan",
+        back_populates="repository",
+        cascade="all, delete-orphan",
     )
 
     def __init__(self, **kwargs):

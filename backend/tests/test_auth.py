@@ -91,9 +91,13 @@ def test_callback_successfully_authenticates_new_user(client):
 
     with (
         patch(
-            "app.api.v1.endpoints.auth.GitHubOAuthService.exchange_code",
+            "app.api.v1.endpoints.auth.GitHubOAuthService.exchange_code_with_metadata",
             new_callable=AsyncMock,
-            return_value="github_test_token",
+            return_value={
+                "access_token": "github_test_token",
+                "scope": "read:user user:email repo",
+                "token_type": "bearer",
+            },
         ),
         patch(
             "app.api.v1.endpoints.auth.GitHubOAuthService.get_github_user",
@@ -112,6 +116,9 @@ def test_callback_successfully_authenticates_new_user(client):
             "app.api.v1.endpoints.auth.create_access_token",
             return_value="test.jwt.token",
         ),
+        patch(
+            "app.api.v1.endpoints.auth.GitHubOAuthConnectionService.save_connection",
+        ) as mock_save_connection,
     ):
         mock_user_service.return_value.get_user_by_github_id.return_value = None
         mock_user_service.return_value.create_user.return_value = user
@@ -135,3 +142,10 @@ def test_callback_successfully_authenticates_new_user(client):
     assert data["user"]["github_username"] == "test_user"
 
     mock_user_service.return_value.create_user.assert_called_once()
+
+    mock_save_connection.assert_called_once_with(
+        user_id=user_id,
+        access_token="github_test_token",
+        scopes="read:user user:email repo",
+        token_type="bearer",
+    )

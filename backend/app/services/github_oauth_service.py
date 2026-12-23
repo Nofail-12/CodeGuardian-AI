@@ -18,6 +18,7 @@ class GitHubOAuthService:
     TOKEN_URL = "https://github.com/login/oauth/access_token"
     USER_URL = "https://api.github.com/user"
     EMAILS_URL = "https://api.github.com/user/emails"
+    REPOSITORIES_URL = "https://api.github.com/user/repos"
 
     @staticmethod
     def generate_state() -> str:
@@ -47,16 +48,18 @@ class GitHubOAuthService:
         params = {
             "client_id": settings.GITHUB_CLIENT_ID,
             "redirect_uri": settings.GITHUB_REDIRECT_URI,
-            "scope": "read:user user:email",
+            "scope": "read:user user:email repo",
             "state": state,
         }
 
         return f"{GitHubOAuthService.AUTHORIZATION_URL}?{urlencode(params)}"
 
+
     @staticmethod
-    async def exchange_code(code: str) -> str:
+    async def exchange_code_with_metadata(code: str) -> dict:
         """
-        Exchange GitHub authorization code for an access token.
+        Exchange authorization code for a GitHub access token
+        and return its metadata.
         """
 
         if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
@@ -84,7 +87,26 @@ class GitHubOAuthService:
         if not access_token:
             raise ValueError("GitHub did not return an access token.")
 
-        return access_token
+        return {
+            "access_token": access_token,
+            "scope": data.get("scope", ""),
+            "token_type": data.get("token_type", "bearer"),
+        }
+
+    @staticmethod
+    async def exchange_code(code: str) -> str:
+        """
+        Exchange authorization code and return only the access token.
+
+        Kept for compatibility with existing callers.
+        """
+
+        token_data = await GitHubOAuthService.exchange_code_with_metadata(
+            code
+        )
+
+        return token_data["access_token"]
+
 
     @staticmethod
     async def get_github_user(access_token: str) -> dict:
@@ -131,3 +153,58 @@ class GitHubOAuthService:
                 return email.get("email")
 
         return None
+
+
+    @staticmethod
+    async def get_user_repositories(access_token: str) -> list[dict]:
+        """
+        Retrieve all repositories accessible to the authenticated user.
+
+        Includes owned, collaborative, and organization repositories,
+        both public and private.
+        """
+
+        repositories = []
+        page = 1
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        params = {
+            "visibility": "all",
+            "affiliation": "owner,collaborator,organization_member",
+            "sort": "updated",
+            "direction": "desc",
+            "per_page": 100,
+        }
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                params["page"] = page
+
+                response = await client.get(
+                    GitHubOAuthService.REPOSITORIES_URL,
+                    headers=headers,
+                    params=params,
+                )
+
+                response.raise_for_status()
+
+                data = response.json()
+
+                if not isinstance(data, list):
+                    raise ValueError(
+                        "GitHub returned an invalid repository response."
+                    )
+
+                repositories.extend(data)
+
+                if len(data) < 100:
+                    break
+
+                page += 1
+
+        return repositories

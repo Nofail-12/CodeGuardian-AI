@@ -6,6 +6,7 @@ from app.models.code_review import CodeReview
 from app.models.review_finding import ReviewFinding
 from app.models.generated_test import GeneratedTest
 from app.models.test_run import TestRun
+from app.models.github_oauth_connection import GitHubOAuthConnection
 
 __all__ = [
     "User",
@@ -16,4 +17,5 @@ __all__ = [
     "ReviewFinding",
     "GeneratedTest",
     "TestRun",
+    "GitHubOAuthConnection",
 ]

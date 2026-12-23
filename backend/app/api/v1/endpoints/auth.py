@@ -12,6 +12,11 @@ from app.core.security import create_access_token
 from app.services.github_oauth_service import GitHubOAuthService
 from app.services.user_service import UserService
 
+from app.services.github_oauth_connection_service import (
+    GitHubOAuthConnectionService,
+)
+
+
 
 router = APIRouter(
     prefix="/auth",
@@ -94,7 +99,11 @@ async def github_callback(
 
     try:
         # Exchange authorization code for GitHub access token.
-        github_token = await GitHubOAuthService.exchange_code(code)
+        token_data = await GitHubOAuthService.exchange_code_with_metadata(
+            code
+        )
+
+        github_token = token_data["access_token"]
 
         # Retrieve GitHub account information.
         profile = await GitHubOAuthService.get_github_user(
@@ -132,6 +141,16 @@ async def github_callback(
                 email=email,
                 avatar_url=profile.get("avatar_url"),
             )
+
+        # Save the GitHub token securely (encrypted at rest).
+        connection_service = GitHubOAuthConnectionService(db)
+
+        connection_service.save_connection(
+            user_id=user.id,
+            access_token=github_token,
+            scopes=token_data.get("scope"),
+            token_type=token_data.get("token_type", "bearer"),
+        )
 
         # Generate our application's JWT.
         access_token = create_access_token(user.id)

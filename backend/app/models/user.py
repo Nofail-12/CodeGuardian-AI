@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.github_oauth_connection import GitHubOAuthConnection
 
 
 class User(Base):
@@ -49,6 +50,14 @@ class User(Base):
     installations: Mapped[list["GitHubInstallation"]] = relationship(
         back_populates="installed_by",
         cascade="all, delete-orphan",
+    )
+
+    github_oauth_connection: Mapped[
+        "GitHubOAuthConnection | None"
+    ] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        uselist=False,
     )
 
     def __init__(self, **kwargs):

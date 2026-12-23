@@ -56,6 +56,11 @@ class Settings(BaseSettings):
         "http://127.0.0.1:8000/api/v1/auth/callback"
     )
 
+    GITHUB_TOKEN_ENCRYPTION_KEY: str = Field(
+        default="",
+        repr=False,
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:
