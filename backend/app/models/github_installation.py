@@ -46,6 +46,11 @@ class GitHubInstallation(Base):
         nullable=False,
     )
 
+    repositories: Mapped[list["Repository"]] = relationship(
+    back_populates="installation",
+    cascade="all, delete-orphan",
+   )
+
     installed_by: Mapped["User"] = relationship(
         back_populates="installations",
     )
