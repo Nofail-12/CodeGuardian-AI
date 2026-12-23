@@ -3,6 +3,7 @@ from app.models.github_installation import GitHubInstallation
 from app.models.repository import Repository
 from app.models.pull_request import PullRequest
 from app.models.code_review import CodeReview
+from app.models.review_finding import ReviewFinding
 
 __all__ = [
     "User",
@@ -10,4 +11,5 @@ __all__ = [
     "Repository",
     "PullRequest",
     "CodeReview",
+    "ReviewFinding",
 ]

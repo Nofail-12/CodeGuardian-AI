@@ -1,7 +1,7 @@
 
 import uuid
 
-from app.models import User, GitHubInstallation, Repository, PullRequest, CodeReview
+from app.models import User, GitHubInstallation, Repository, PullRequest, CodeReview, ReviewFinding
 
 
 def test_user_model():
@@ -68,3 +68,23 @@ def test_code_review_model():
     assert review.summary == "Potential performance improvements identified."
     assert review.model_name == "gpt-model"
     assert review.pull_request_id is not None
+
+def test_review_finding_model():
+    finding = ReviewFinding(
+        code_review_id=uuid.uuid4(),
+        category="security",
+        severity="high",
+        title="Potential SQL injection",
+        description="User input is not properly parameterized.",
+        file_path="app/database.py",
+        start_line=25,
+        end_line=28,
+    )
+
+    assert isinstance(finding.id, uuid.UUID)
+    assert finding.category == "security"
+    assert finding.severity == "high"
+    assert finding.title == "Potential SQL injection"
+    assert finding.file_path == "app/database.py"
+    assert finding.start_line == 25
+    assert finding.end_line == 28
