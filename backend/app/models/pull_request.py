@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.code_review import CodeReview
 
 
 class PullRequest(Base):
@@ -79,6 +80,11 @@ class PullRequest(Base):
 
     repository: Mapped["Repository"] = relationship(
         back_populates="pull_requests",
+    )
+
+    code_reviews: Mapped[list["CodeReview"]] = relationship(
+        back_populates="pull_request",
+        cascade="all, delete-orphan",
     )
 
     def __init__(self, **kwargs):

@@ -1,7 +1,7 @@
 
 import uuid
 
-from app.models import User, GitHubInstallation, Repository, PullRequest
+from app.models import User, GitHubInstallation, Repository, PullRequest, CodeReview
 
 
 def test_user_model():
@@ -55,3 +55,16 @@ def test_pull_request_model():
     assert pull_request.title == "Add AI code review functionality"
     assert pull_request.state == "open"
     assert pull_request.repository_id is not None
+
+def test_code_review_model():
+    review = CodeReview(
+        pull_request_id=uuid.uuid4(),
+        summary="Potential performance improvements identified.",
+        model_name="gpt-model",
+    )
+
+    assert isinstance(review.id, uuid.UUID)
+    assert review.status == "pending"
+    assert review.summary == "Potential performance improvements identified."
+    assert review.model_name == "gpt-model"
+    assert review.pull_request_id is not None
