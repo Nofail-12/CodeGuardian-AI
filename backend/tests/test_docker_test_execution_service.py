@@ -32,9 +32,16 @@ class FakeContainer:
         self.wait = MagicMock(
             return_value={"StatusCode": exit_code}
         )
-        self.logs = MagicMock(
-            return_value=(stdout, stderr)
-        )
+        self.logs = MagicMock(side_effect=self._get_logs)
+
+    def _get_logs(self, stdout=True, stderr=True):
+        if stdout and not stderr:
+            return self.stdout
+
+        if stderr and not stdout:
+            return self.stderr
+
+        return self.stdout + self.stderr
 
     def _reload(self):
         return None
@@ -206,7 +213,8 @@ def test_output_is_truncated(
     settings.SANDBOX_MAX_OUTPUT_BYTES = 5
     fake_container.stdout = b"1234"
     fake_container.stderr = b"5678"
-    fake_container.logs.return_value = (b"1234", b"5678")
+    fake_container.stdout = b"1234"
+    fake_container.stderr = b"5678"
 
     result = service._execute_sync(workspace_path)
 
@@ -370,3 +378,35 @@ def test_execution_time_is_reported(
     result = service._execute_sync(workspace_path)
 
     assert result.execution_time_seconds >= 0
+
+def test_internally_created_docker_client_is_closed(
+    workspace_path,
+    settings,
+    monkeypatch,
+):
+    client = MagicMock()
+    client.containers.create.return_value = FakeContainer()
+
+    monkeypatch.setattr(
+        docker_service_module.docker,
+        "from_env",
+        MagicMock(return_value=client),
+    )
+
+    service = DockerTestExecutionService()
+
+    result = service._execute_sync(workspace_path)
+
+    assert result.status == "passed"
+    client.close.assert_called_once()
+
+
+def test_injected_docker_client_is_not_closed(
+    service,
+    workspace_path,
+    docker_client,
+):
+    result = service._execute_sync(workspace_path)
+
+    assert result.status == "passed"
+    docker_client.close.assert_not_called()

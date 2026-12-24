@@ -2,6 +2,7 @@
 import asyncio
 import time
 from pathlib import Path
+from unittest import result
 
 import docker
 from docker.errors import DockerException
@@ -35,6 +36,8 @@ class DockerTestExecutionService:
         workspace_path: Path,
     ) -> DockerTestExecutionResult:
         container = None
+        client = None
+        owns_client = False
         started_at = time.monotonic()
         timed_out = False
 
@@ -44,6 +47,7 @@ class DockerTestExecutionService:
             if not workspace_path.is_dir():
                 raise ValueError("Workspace directory does not exist.")
 
+            owns_client = self.docker_client is None
             client = self.docker_client or docker.from_env()
 
             container = client.containers.create(
@@ -125,14 +129,15 @@ class DockerTestExecutionService:
                 result = container.wait()
                 exit_code = result.get("StatusCode")
 
-            stdout, stderr = container.logs(
+            stdout = container.logs(
                 stdout=True,
-                stderr=True,
-                demux=True,
-            )
+                stderr=False,
+            ) or b""
 
-            stdout = stdout or b""
-            stderr = stderr or b""
+            stderr = container.logs(
+                stdout=False,
+                stderr=True,
+            ) or b""
 
             combined_size = len(stdout) + len(stderr)
             max_output = self.settings.SANDBOX_MAX_OUTPUT_BYTES
@@ -182,5 +187,11 @@ class DockerTestExecutionService:
             if container is not None:
                 try:
                     container.remove(force=True)
+                except DockerException:
+                    pass
+
+            if owns_client and client is not None:
+                try:
+                    client.close()
                 except DockerException:
                     pass
