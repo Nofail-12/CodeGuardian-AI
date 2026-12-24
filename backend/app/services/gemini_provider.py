@@ -6,6 +6,8 @@ from pydantic import ValidationError
 from app.core.config import get_settings
 from app.schemas.ai_review import AIReviewResponse
 
+from app.services.ai_review_prompt import ReviewPrompt
+
 
 class GeminiProviderError(Exception):
     """Base exception for Gemini provider failures."""
@@ -50,15 +52,16 @@ class GeminiProvider:
 
     async def generate_review(
         self,
-        prompt: str,
+        prompt: ReviewPrompt,
     ) -> AIReviewResponse:
         """Generate a structured code review using Gemini."""
 
         try:
             response = await self.client.aio.models.generate_content(
                 model=self.model_name,
-                contents=prompt,
+                contents=prompt.user_content,
                 config=types.GenerateContentConfig(
+                    system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
                     response_schema=AIReviewResponse,
                     temperature=0.1,
@@ -77,7 +80,7 @@ class GeminiProvider:
                 ) from exc
 
             raise GeminiRequestError(
-                "Gemini rejected the review request."
+                "Gemini rejected the request."
             ) from exc
 
         except errors.ServerError as exc:

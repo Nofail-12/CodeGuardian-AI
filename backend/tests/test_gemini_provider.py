@@ -5,6 +5,8 @@ import httpx
 import pytest
 from google.genai import errors
 
+from app.services.ai_review_prompt import ReviewPrompt
+
 from app.services.gemini_provider import (
     GeminiAuthenticationError,
     GeminiProvider,
@@ -14,6 +16,14 @@ from app.services.gemini_provider import (
     GeminiResponseError,
     GeminiUnavailableError,
 )
+
+def create_review_prompt():
+    """Create a sample review prompt for provider tests."""
+
+    return ReviewPrompt(
+        system_instruction="You are CodeGuardian AI. Review code safely.",
+        user_content='{"repository": "owner/project", "changed_files": []}',
+    )
 
 
 def test_provider_initializes_successfully():
@@ -73,7 +83,7 @@ async def test_generate_review_returns_validated_response(anyio_backend):
         provider = GeminiProvider()
 
         result = await provider.generate_review(
-            "Review this code."
+            create_review_prompt()
         )
 
         assert isinstance(result, AIReviewResponse)
@@ -81,6 +91,18 @@ async def test_generate_review_returns_validated_response(anyio_backend):
         assert result.findings == []
 
         mock_instance.aio.models.generate_content.assert_awaited_once()
+        call_kwargs = (
+            mock_instance.aio.models.generate_content.await_args.kwargs
+        )
+
+        assert call_kwargs["contents"] == (
+            '{"repository": "owner/project", "changed_files": []}'
+        )
+
+        assert (
+            call_kwargs["config"].system_instruction
+            == "You are CodeGuardian AI. Review code safely."
+        )
 
 
 def create_provider(mock_response=None, side_effect=None):
@@ -114,7 +136,7 @@ async def test_authentication_errors(status_code):
     )
 
     with pytest.raises(GeminiAuthenticationError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -124,7 +146,7 @@ async def test_rate_limit_error():
     )
 
     with pytest.raises(GeminiRateLimitError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -134,7 +156,7 @@ async def test_invalid_request_error():
     )
 
     with pytest.raises(GeminiRequestError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -144,7 +166,7 @@ async def test_server_error():
     )
 
     with pytest.raises(GeminiUnavailableError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -154,7 +176,7 @@ async def test_network_error():
     )
 
     with pytest.raises(GeminiUnavailableError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -165,7 +187,7 @@ async def test_empty_response():
     provider = create_provider(mock_response=mock_response)
 
     with pytest.raises(GeminiResponseError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -176,7 +198,7 @@ async def test_invalid_json_response():
     provider = create_provider(mock_response=mock_response)
 
     with pytest.raises(GeminiResponseError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -186,5 +208,5 @@ async def test_unexpected_api_error():
     )
 
     with pytest.raises(GeminiProviderError):
-        await provider.generate_review("Review code.")
+        await provider.generate_review(create_review_prompt())
 
