@@ -1,0 +1,17 @@
+﻿FROM python:3.12.10-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /workspace
+
+RUN pip install --no-cache-dir pytest==9.2.0
+
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin runner \
+    && mkdir -p /workspace \
+    && chown -R runner:runner /workspace
+
+USER 10001:10001
+
+CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q", "/workspace/tests"]
