@@ -3,6 +3,9 @@ from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
 
+from app.schemas.ai_test_generation import AITestGenerationResponse
+from app.services.ai_test_generation_prompt import TestGenerationPrompt
+
 from app.core.config import get_settings
 from app.schemas.ai_review import AIReviewResponse
 
@@ -105,6 +108,69 @@ class GeminiProvider:
 
         try:
             return AIReviewResponse.model_validate_json(
+                response.text
+            )
+
+        except ValidationError as exc:
+            raise GeminiResponseError(
+                "Gemini returned a response that failed validation."
+            ) from exc
+
+    async def generate_tests(
+        self,
+        prompt: TestGenerationPrompt,
+    ) -> AITestGenerationResponse:
+        """Generate structured pytest files using Gemini."""
+
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=self.model_name,
+                contents=prompt.user_content,
+                config=types.GenerateContentConfig(
+                    system_instruction=prompt.system_instruction,
+                    response_mime_type="application/json",
+                    response_schema=AITestGenerationResponse,
+                    temperature=0.2,
+                ),
+            )
+
+        except errors.ClientError as exc:
+            if exc.code in (401, 403):
+                raise GeminiAuthenticationError(
+                    "Gemini authentication or permission failed."
+                ) from exc
+
+            if exc.code == 429:
+                raise GeminiRateLimitError(
+                    "Gemini API rate limit or quota exceeded."
+                ) from exc
+
+            raise GeminiRequestError(
+                "Gemini rejected the request."
+            ) from exc
+
+        except errors.ServerError as exc:
+            raise GeminiUnavailableError(
+                "Gemini service is temporarily unavailable."
+            ) from exc
+
+        except httpx.HTTPError as exc:
+            raise GeminiUnavailableError(
+                "Could not connect to the Gemini service."
+            ) from exc
+
+        except errors.APIError as exc:
+            raise GeminiProviderError(
+                "An unexpected Gemini API error occurred."
+            ) from exc
+
+        if not response.text:
+            raise GeminiResponseError(
+                "Gemini returned an empty response."
+            )
+
+        try:
+            return AITestGenerationResponse.model_validate_json(
                 response.text
             )
 

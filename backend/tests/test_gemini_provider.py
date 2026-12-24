@@ -1,6 +1,10 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.schemas.ai_test_generation import AITestGenerationResponse
+
+from app.services.ai_test_generation_prompt import TestGenerationPrompt
+
 import httpx
 import pytest
 from google.genai import errors
@@ -210,3 +214,182 @@ async def test_unexpected_api_error():
     with pytest.raises(GeminiProviderError):
         await provider.generate_review(create_review_prompt())
 
+
+def create_test_generation_prompt():
+    """Create a sample test-generation prompt."""
+
+    return TestGenerationPrompt(
+        system_instruction=(
+            "You are CodeGuardian AI. Generate safe pytest tests."
+        ),
+        user_content=(
+            '{"repository": "owner/project", "changed_files": []}'
+        ),
+    )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_returns_validated_response():
+    mock_response = MagicMock()
+    mock_response.text = """
+    {
+        "summary": "Generated authentication tests.",
+        "tests": [
+            {
+                "file_path": "tests/test_auth.py",
+                "test_code": "def test_authentication():\\n    assert True"
+            }
+        ]
+    }
+    """
+
+    provider = create_provider(mock_response=mock_response)
+
+    result = await provider.generate_tests(
+        create_test_generation_prompt()
+    )
+
+    assert isinstance(result, AITestGenerationResponse)
+    assert result.summary == "Generated authentication tests."
+    assert len(result.tests) == 1
+    assert result.tests[0].file_path == "tests/test_auth.py"
+
+    call_kwargs = (
+        provider.client.aio.models.generate_content.await_args.kwargs
+    )
+
+    assert call_kwargs["contents"] == (
+        '{"repository": "owner/project", "changed_files": []}'
+    )
+
+    assert (
+        call_kwargs["config"].system_instruction
+        == "You are CodeGuardian AI. Generate safe pytest tests."
+    )
+
+    assert (
+        call_kwargs["config"].response_schema
+        is AITestGenerationResponse
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [401, 403])
+async def test_generate_tests_authentication_errors(status_code):
+    provider = create_provider(
+        side_effect=errors.ClientError(status_code, {})
+    )
+
+    with pytest.raises(GeminiAuthenticationError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_rate_limit_error():
+    provider = create_provider(
+        side_effect=errors.ClientError(429, {})
+    )
+
+    with pytest.raises(GeminiRateLimitError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_invalid_request_error():
+    provider = create_provider(
+        side_effect=errors.ClientError(400, {})
+    )
+
+    with pytest.raises(GeminiRequestError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_server_error():
+    provider = create_provider(
+        side_effect=errors.ServerError(500, {})
+    )
+
+    with pytest.raises(GeminiUnavailableError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_network_error():
+    provider = create_provider(
+        side_effect=httpx.ConnectError("Connection failed")
+    )
+
+    with pytest.raises(GeminiUnavailableError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_empty_response():
+    mock_response = MagicMock()
+    mock_response.text = None
+
+    provider = create_provider(mock_response=mock_response)
+
+    with pytest.raises(GeminiResponseError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_invalid_json_response():
+    mock_response = MagicMock()
+    mock_response.text = "{invalid json"
+
+    provider = create_provider(mock_response=mock_response)
+
+    with pytest.raises(GeminiResponseError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_invalid_schema_response():
+    mock_response = MagicMock()
+    mock_response.text = """
+    {
+        "summary": "Generated tests.",
+        "tests": [
+            {
+                "file_path": "../app/main.py",
+                "test_code": "def test_example():\\n    assert True"
+            }
+        ]
+    }
+    """
+
+    provider = create_provider(mock_response=mock_response)
+
+    with pytest.raises(GeminiResponseError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+
+@pytest.mark.anyio
+async def test_generate_tests_unexpected_api_error():
+    provider = create_provider(
+        side_effect=errors.APIError(418, {})
+    )
+
+    with pytest.raises(GeminiProviderError):
+        await provider.generate_tests(
+            create_test_generation_prompt()
+        )
