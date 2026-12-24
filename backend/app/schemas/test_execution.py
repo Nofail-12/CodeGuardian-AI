@@ -1,6 +1,8 @@
 
 from dataclasses import dataclass
 
+from app.schemas.test_execution_report import TestExecutionReport
+
 
 @dataclass(frozen=True)
 class DockerTestExecutionResult:
@@ -13,3 +15,4 @@ class DockerTestExecutionResult:
     execution_time_seconds: float
     timed_out: bool
     output_truncated: bool
+    report: TestExecutionReport | None = None

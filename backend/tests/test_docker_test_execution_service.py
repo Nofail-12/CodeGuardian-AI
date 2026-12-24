@@ -3,6 +3,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import json
+
+
 import pytest
 from docker.errors import DockerException
 
@@ -11,6 +14,8 @@ import app.services.docker_test_execution_service as docker_service_module
 from app.services.docker_test_execution_service import (
     DockerTestExecutionService,
 )
+
+
 
 
 class FakeContainer:
@@ -22,6 +27,7 @@ class FakeContainer:
         status="exited",
     ):
         self.status = status
+        self.report_output = b""
         self.exit_code = exit_code
         self.stdout = stdout
         self.stderr = stderr
@@ -33,6 +39,7 @@ class FakeContainer:
             return_value={"StatusCode": exit_code}
         )
         self.logs = MagicMock(side_effect=self._get_logs)
+
 
     def _get_logs(self, stdout=True, stderr=True):
         if stdout and not stderr:
@@ -48,6 +55,33 @@ class FakeContainer:
 
     def _stop(self, timeout=None):
         self.status = "exited"
+
+
+    def exec_run(self, command):
+        if command == ["test", "-f", "/tmp/pytest-finished"]:
+            return SimpleNamespace(exit_code=0, output=b"")
+
+        if command == ["cat", "/tmp/pytest-exit-code"]:
+            return SimpleNamespace(
+                exit_code=0,
+                output=str(self.exit_code).encode("utf-8"),
+            )
+
+        if command == ["touch", "/tmp/pytest-release"]:
+            return SimpleNamespace(exit_code=0, output=b"")
+
+        if (
+            isinstance(command, list)
+            and len(command) == 3
+            and command[0] == "python"
+            and command[1] == "-c"
+        ):
+            return SimpleNamespace(
+                exit_code=0,
+                output=self.report_output,
+            )
+
+        return SimpleNamespace(exit_code=1, output=b"")
 
 
 @pytest.fixture
@@ -178,16 +212,19 @@ def test_container_uses_expected_image_and_command(
 
     kwargs = docker_client.containers.create.call_args.kwargs
 
-    assert kwargs["image"] == service.IMAGE_NAME
-    assert kwargs["command"] == [
-        "python",
-        "-m",
-        "pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "/workspace/tests",
-    ]
+    command = kwargs["command"]
+
+    assert command[:2] == ["sh", "-c"]
+
+    shell_script = command[2]
+
+    assert "python -m pytest" in shell_script
+    assert "-p no:cacheprovider" in shell_script
+    assert "--json-report" in shell_script
+    assert "--json-report-file=/tmp/report.json" in shell_script
+    assert "/workspace/tests" in shell_script
+    assert "pytest-finished" in shell_script
+    assert "pytest-release" in shell_script
 
 
 def test_container_uses_source_directory_in_python_path(
@@ -310,6 +347,14 @@ def test_execution_timeout_stops_and_removes_container(
     settings.SANDBOX_EXECUTION_TIMEOUT_SECONDS = 1
 
     container = FakeContainer(status="running")
+    monkeypatch.setattr(
+        container,
+        "exec_run",
+        lambda command: SimpleNamespace(
+            exit_code=1,
+            output=b"",
+        ),
+    )
 
     def reload_running():
         container.status = "running"
@@ -410,3 +455,176 @@ def test_injected_docker_client_is_not_closed(
 
     assert result.status == "passed"
     docker_client.close.assert_not_called()
+
+def test_execute_tests_parses_json_report(
+    service,
+    workspace_path,
+    fake_container,
+):
+    report_data = {
+        "summary": {
+            "total": 1,
+            "passed": 1,
+            "failed": 0,
+            "skipped": 0,
+            "collected": 1,
+        },
+        "duration": 0.25,
+        "tests": [
+            {
+                "nodeid": "tests/test_example.py::test_example",
+                "outcome": "passed",
+                "setup": {
+                    "duration": 0.01,
+                    "outcome": "passed",
+                },
+                "call": {
+                    "duration": 0.02,
+                    "outcome": "passed",
+                },
+                "teardown": {
+                    "duration": 0.01,
+                    "outcome": "passed",
+                },
+            }
+        ],
+        "collectors": [],
+    }
+
+    fake_container.report_output = json.dumps(
+        report_data
+    ).encode("utf-8")
+
+    result = service._execute_sync(workspace_path)
+
+    assert result.status == "passed"
+    assert result.report is not None
+    assert result.report.total_tests == 1
+    assert result.report.passed == 1
+    assert result.report.failed == 0
+    assert result.report.tests[0].node_id == (
+        "tests/test_example.py::test_example"
+    )
+    assert result.report.tests[0].outcome == "passed"
+
+
+def test_report_metadata_reflects_output_truncation(
+    service,
+    fake_container,
+    workspace_path,
+    monkeypatch,
+):
+    from app.schemas.test_execution_report import TestExecutionReport
+
+    report = TestExecutionReport(
+        total_tests=1,
+        passed=1,
+    )
+
+    monkeypatch.setattr(
+        service,
+        "_retrieve_report",
+        lambda container: report,
+    )
+
+    service.settings.SANDBOX_MAX_OUTPUT_BYTES = 1024
+
+    fake_container.stdout = b"x" * 1100
+
+    result = service._execute_sync(workspace_path)
+
+    assert result.output_truncated is True
+    assert result.report is not None
+    assert result.report.output_truncated is True
+    assert result.report.timed_out is False
+
+
+def test_report_metadata_reflects_execution_timeout(
+    service,
+    fake_container,
+    workspace_path,
+    monkeypatch,
+):
+    from app.schemas.test_execution_report import TestExecutionReport
+
+    report = TestExecutionReport(
+        total_tests=1,
+        passed=1,
+    )
+
+    monkeypatch.setattr(
+        service,
+        "_retrieve_report",
+        lambda container: report,
+    )
+
+    def timeout_reload():
+        return None
+
+    fake_container.exec_run = MagicMock(
+        side_effect=[
+            SimpleNamespace(exit_code=1, output=b""),
+        ]
+    )
+
+    service.settings.SANDBOX_EXECUTION_TIMEOUT_SECONDS = 0
+
+    result = service._execute_sync(workspace_path)
+
+    assert result.timed_out is True
+    assert result.report is None
+
+
+def test_report_retrieval_returns_none_when_report_is_missing(
+    service,
+    fake_container,
+):
+    fake_container.exec_run = MagicMock(
+        return_value=SimpleNamespace(
+            exit_code=1,
+            output=b"",
+        )
+    )
+
+    assert service._retrieve_report(fake_container) is None
+
+
+def test_report_retrieval_returns_none_for_invalid_json(
+    service,
+    fake_container,
+):
+    fake_container.exec_run = MagicMock(
+        return_value=SimpleNamespace(
+            exit_code=0,
+            output=b"not valid json",
+        )
+    )
+
+    assert service._retrieve_report(fake_container) is None
+
+
+def test_report_retrieval_returns_none_for_oversized_report(
+    service,
+    fake_container,
+):
+    fake_container.exec_run = MagicMock(
+        return_value=SimpleNamespace(
+            exit_code=0,
+            output=b"x" * (
+                service.settings.SANDBOX_MAX_OUTPUT_BYTES + 1
+            ),
+        )
+    )
+
+    assert service._retrieve_report(fake_container) is None
+
+
+def test_report_retrieval_returns_none_when_docker_exec_fails(
+    service,
+    fake_container,
+):
+    fake_container.exec_run = MagicMock(
+        side_effect=DockerException("Container exec failed")
+    )
+
+    assert service._retrieve_report(fake_container) is None

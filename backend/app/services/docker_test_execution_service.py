@@ -3,6 +3,15 @@ import asyncio
 import time
 from pathlib import Path
 
+
+from app.schemas.test_execution_report import (
+    TestExecutionReport,
+)
+from app.services.pytest_report_parser import (
+    PytestReportParser,
+    PytestReportParsingError,
+)
+
 import docker
 from docker.errors import DockerException
 
@@ -18,6 +27,48 @@ class DockerTestExecutionService:
     def __init__(self, docker_client=None):
         self.settings = get_settings()
         self.docker_client = docker_client
+
+
+
+    def _retrieve_report(self, container) -> TestExecutionReport | None:
+        """Retrieve and parse the pytest JSON report from the container."""
+
+        max_report_size = self.settings.SANDBOX_MAX_OUTPUT_BYTES
+
+        try:
+            result = container.exec_run(
+                [
+                    "python",
+                    "-c",
+                    (
+                        "import sys; "
+                        "with_open = open('/tmp/report.json', 'rb'); "
+                        f"sys.stdout.buffer.write(with_open.read({max_report_size + 1}))"
+                    ),
+                ]
+            )
+
+            if result.exit_code != 0:
+                return None
+
+            report_content = result.output
+
+            if not isinstance(report_content, bytes):
+                return None
+
+            if not report_content or len(report_content) > max_report_size:
+                return None
+
+            return PytestReportParser.parse(report_content)
+
+        except (
+            DockerException,
+            OSError,
+            PytestReportParsingError,
+        ):
+            return None
+
+
 
     async def execute(
         self,
@@ -52,13 +103,21 @@ class DockerTestExecutionService:
             container = client.containers.create(
                 image=self.IMAGE_NAME,
                 command=[
-                    "python",
-                    "-m",
-                    "pytest",
-                    "-p",
-                    "no:cacheprovider",
-                    "-q",
-                    "/workspace/tests",
+                    "sh",
+                    "-c",
+                    (
+                        "python -m pytest "
+                        "-p no:cacheprovider "
+                        "-q "
+                        "--json-report "
+                        "--json-report-file=/tmp/report.json "
+                        "/workspace/tests; "
+                        "result=$?; "
+                        "printf '%s' \"$result\" > /tmp/pytest-exit-code; "
+                        "touch /tmp/pytest-finished; "
+                        "while [ ! -f /tmp/pytest-release ]; do sleep 0.1; done; "
+                        "exit \"$result\""
+                    ),
                 ],
                 user="10001:10001",
                 working_dir="/workspace",
@@ -78,7 +137,10 @@ class DockerTestExecutionService:
                 network_disabled=True,
                 read_only=True,
                 tmpfs={
-                    "/tmp": "rw,noexec,nosuid,size=16m",
+                    "/tmp": (
+                        "rw,noexec,nosuid,size=16m,"
+                        "mode=700,uid=10001,gid=10001"
+                    ),
                 },
                 cap_drop=["ALL"],
                 security_opt=["no-new-privileges:true"],
@@ -104,29 +166,40 @@ class DockerTestExecutionService:
                 + self.settings.SANDBOX_EXECUTION_TIMEOUT_SECONDS
             )
 
-            while True:
-                container.reload()
+            pytest_finished = False
+            report = None
+            exit_code = None
 
-                if container.status in {"exited", "dead"}:
-                    break
 
-                if time.monotonic() >= deadline:
-                    timed_out = True
+            while time.monotonic() < deadline:
+                completion = container.exec_run(
+                    ["test", "-f", "/tmp/pytest-finished"]
+                )
 
-                    try:
-                        container.stop(timeout=1)
-                    except DockerException:
-                        pass
-
+                if completion.exit_code == 0:
+                    pytest_finished = True
                     break
 
                 time.sleep(0.1)
 
-            exit_code = None
+            if pytest_finished:
+                try:
+                    report = self._retrieve_report(container)
+                finally:
+                    container.exec_run(
+                        ["touch", "/tmp/pytest-release"]
+                    )
 
-            if not timed_out:
                 result = container.wait()
                 exit_code = result.get("StatusCode")
+
+            else:
+                timed_out = True
+
+                try:
+                    container.stop(timeout=1)
+                except DockerException:
+                    pass
 
             stdout = container.logs(
                 stdout=True,
@@ -149,6 +222,14 @@ class DockerTestExecutionService:
                 stdout = stdout[:stdout_budget]
                 stderr = stderr[:stderr_budget]
 
+            if report is not None:
+                report = report.model_copy(
+                    update={
+                        "timed_out": timed_out,
+                        "output_truncated": output_truncated,
+                    }
+                )
+
             execution_time = time.monotonic() - started_at
 
             if timed_out:
@@ -166,11 +247,13 @@ class DockerTestExecutionService:
                 execution_time_seconds=round(execution_time, 3),
                 timed_out=timed_out,
                 output_truncated=output_truncated,
+                report=report,
             )
 
         except (DockerException, ValueError, OSError) as exc:
             return DockerTestExecutionResult(
                 status="error",
+                report=None,
                 exit_code=None,
                 stdout="",
                 stderr=str(exc),
