@@ -19,6 +19,18 @@ from app.services.ai_review_service import (
 )
 from app.services.gemini_provider import GeminiProviderError
 
+from app.repositories.generated_test_repository import (
+    GeneratedTestRepository,
+)
+from app.schemas.generated_test import GeneratedTestResponse
+from app.services.ai_test_generation_service import (
+    AITestGenerationAccessError,
+    AITestGenerationService,
+    AITestGenerationServiceError,
+    AITestGenerationValidationError,
+)
+from app.services.gemini_provider import GeminiProviderError
+
 
 router = APIRouter(tags=["Code Reviews"])
 
@@ -92,3 +104,85 @@ def get_review(
         )
 
     return review
+
+
+@router.post(
+    "/reviews/{review_id}/generate-tests",
+    response_model=list[GeneratedTestResponse],
+    status_code=201,
+)
+async def generate_tests(
+    review_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Generate and persist unit tests for an owned code review."""
+
+    try:
+        result = await AITestGenerationService(db).generate_tests(
+            user_id=current_user.id,
+            review_id=review_id,
+        )
+        return result.generated_tests
+
+    except AITestGenerationAccessError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found or access denied.",
+        ) from exc
+
+    except AITestGenerationValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Generated tests failed safety validation.",
+        ) from exc
+
+    except AITestGenerationServiceError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    except GeminiProviderError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="The AI test generation provider is temporarily unavailable.",
+        ) from exc
+
+@router.get(
+    "/reviews/{review_id}/generated-tests",
+    response_model=list[GeneratedTestResponse],
+)
+def get_generated_tests(
+    review_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve generated tests belonging to an owned code review."""
+
+    connection = GitHubOAuthConnectionRepository(
+        db
+    ).get_by_user_id(current_user.id)
+
+    if connection is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found.",
+        )
+
+    review = CodeReviewRepository(
+        db
+    ).get_by_id_and_connection_id(
+        review_id=review_id,
+        connection_id=connection.id,
+    )
+
+    if review is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found.",
+        )
+
+    return GeneratedTestRepository(
+        db
+    ).get_by_code_review_id(review.id)
