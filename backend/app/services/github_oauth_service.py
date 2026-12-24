@@ -1,10 +1,13 @@
+import base64
+import binascii
+import json
+import re
 import secrets
 from urllib.parse import urlencode
 
 import httpx
 
 from app.core.config import get_settings
-
 
 settings = get_settings()
 
@@ -27,6 +30,218 @@ class GitHubOAuthService:
     PULL_REQUEST_FILES_URL = (
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/files"
     )
+
+    GIT_TREE_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/git/trees/{tree_sha}"
+    )
+
+    MAX_GIT_TREE_RESPONSE_BYTES = 8_000_000
+    MAX_GIT_TREE_ENTRIES = 500
+
+    GIT_BLOB_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/git/blobs/{blob_sha}"
+    )
+
+    MAX_GIT_BLOB_RESPONSE_BYTES = 1_500_000
+    MAX_GIT_BLOB_CONTENT_BYTES = 1_000_000
+
+
+    @staticmethod
+    async def get_git_blob(
+        access_token: str,
+        owner: str,
+        repo: str,
+        blob_sha: str,
+    ) -> str:
+        """
+        Retrieve and decode a bounded UTF-8 Git blob.
+        """
+
+        if not owner or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not repo or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(blob_sha, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", blob_sha)
+        ):
+            raise ValueError("Invalid Git blob SHA.")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.GIT_BLOB_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            blob_sha=blob_sha,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            async with client.stream(
+                "GET",
+                url,
+                headers=headers,
+            ) as response:
+                response.raise_for_status()
+
+                content = bytearray()
+
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+
+                    if len(content) > (
+                        GitHubOAuthService.MAX_GIT_BLOB_RESPONSE_BYTES
+                    ):
+                        raise ValueError(
+                            "Git blob response exceeds the allowed size."
+                        )
+
+        try:
+            data = json.loads(content)
+        except (ValueError, UnicodeDecodeError):
+            raise ValueError("GitHub returned invalid Git blob JSON.")
+
+        if not isinstance(data, dict):
+            raise ValueError("GitHub returned an invalid Git blob response.")
+
+        if data.get("encoding") != "base64":
+            raise ValueError("GitHub returned an unsupported blob encoding.")
+
+        if data.get("sha") != blob_sha:
+            raise ValueError("GitHub returned a mismatched Git blob SHA.")
+
+        declared_size = data.get("size")
+
+        if (
+            not isinstance(declared_size, int)
+            or isinstance(declared_size, bool)
+            or declared_size < 0
+            or declared_size > GitHubOAuthService.MAX_GIT_BLOB_CONTENT_BYTES
+        ):
+            raise ValueError("GitHub returned an invalid Git blob size.")
+
+        encoded_content = data.get("content")
+
+        if not isinstance(encoded_content, str):
+            raise ValueError("GitHub returned invalid Git blob content.")
+
+        encoded_content = "".join(encoded_content.split())
+
+        max_encoded_size = (
+            (GitHubOAuthService.MAX_GIT_BLOB_CONTENT_BYTES + 2) // 3
+        ) * 4
+
+        if len(encoded_content) > max_encoded_size:
+            raise ValueError("Git blob exceeds the allowed file size.")
+
+        try:
+            decoded_content = base64.b64decode(
+                encoded_content,
+                validate=True,
+            )
+        except (binascii.Error, ValueError):
+            raise ValueError("GitHub returned invalid Base64 blob content.")
+
+        if len(decoded_content) > (
+            GitHubOAuthService.MAX_GIT_BLOB_CONTENT_BYTES
+        ):
+            raise ValueError("Git blob exceeds the allowed file size.")
+
+        if len(decoded_content) != declared_size:
+            raise ValueError("Git blob size does not match its metadata.")
+
+        try:
+            return decoded_content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("Git blob is not valid UTF-8 text.")
+
+
+    @staticmethod
+    async def get_repository_git_tree(
+        access_token: str,
+        owner: str,
+        repo: str,
+        tree_sha: str,
+    ) -> dict:
+        """
+        Retrieve a bounded recursive Git tree at an exact commit SHA.
+        """
+
+        import json
+        import re
+
+        if not owner or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not repo or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(tree_sha, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", tree_sha)
+        ):
+            raise ValueError("Invalid Git tree SHA.")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.GIT_TREE_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            tree_sha=tree_sha,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            async with client.stream(
+                "GET",
+                url,
+                headers=headers,
+                params={"recursive": "1"},
+            ) as response:
+                response.raise_for_status()
+
+                content = bytearray()
+
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+
+                    if len(content) > (
+                        GitHubOAuthService.MAX_GIT_TREE_RESPONSE_BYTES
+                    ):
+                        raise ValueError(
+                            "Git tree response exceeds the allowed size."
+                        )
+
+        try:
+            data = json.loads(content)
+        except (ValueError, UnicodeDecodeError):
+            raise ValueError("GitHub returned invalid Git tree JSON.")
+
+        if not isinstance(data, dict):
+            raise ValueError("GitHub returned an invalid Git tree response.")
+
+        tree = data.get("tree")
+
+        if not isinstance(tree, list):
+            raise ValueError("GitHub returned an invalid Git tree.")
+
+        if len(tree) > GitHubOAuthService.MAX_GIT_TREE_ENTRIES:
+            raise ValueError("Repository contains too many Git tree entries.")
+
+        if data.get("truncated") is not False:
+            raise ValueError(
+                "GitHub returned a truncated or invalid Git tree."
+            )
+
+        return data
 
     @staticmethod
     def generate_state() -> str:

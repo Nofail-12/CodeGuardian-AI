@@ -23,16 +23,27 @@ class GeneratedTestInput(BaseModel):
     @field_validator("file_path")
     @classmethod
     def validate_file_path(cls, value: str) -> str:
+        parts = value.split("/")
+
         if not value.startswith("tests/"):
             raise ValueError(
                 "Generated test files must be inside the tests directory."
             )
 
-        if "\\" in value or ".." in value.split("/"):
+        if "\\" in value or "\x00" in value:
             raise ValueError("Invalid generated test file path.")
+
+        if any(part in {"", ".", ".."} for part in parts):
+            raise ValueError("Invalid generated test file path.")
+
+        if value.startswith("/") or ":" in value:
+            raise ValueError("Absolute paths are not allowed.")
 
         if not value.endswith(".py"):
             raise ValueError("Generated test files must use .py extension.")
+
+        if any(part.startswith(".") for part in parts):
+            raise ValueError("Hidden test file paths are not allowed.")
 
         return value
 

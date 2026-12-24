@@ -6,6 +6,10 @@ import httpx
 from app.core.config import get_settings
 from app.services.github_oauth_service import GitHubOAuthService
 
+import base64
+import json
+
+
 
 def test_generate_state():
     state = GitHubOAuthService.generate_state()
@@ -526,3 +530,374 @@ async def test_get_pull_request_files_rejects_missing_repository_details(
             repo=repo,
             pull_number=12,
         )
+
+
+@pytest.mark.anyio
+async def test_get_repository_git_tree():
+    expected_tree = {
+        "sha": "a" * 40,
+        "truncated": False,
+        "tree": [
+            {
+                "path": "app/main.py",
+                "mode": "100644",
+                "type": "blob",
+                "sha": "b" * 40,
+                "size": 100,
+            }
+        ],
+    }
+
+    mock_response = MagicMock()
+    mock_response.aiter_bytes = MagicMock(
+        return_value=iter([__import__("json").dumps(expected_tree).encode()])
+    )
+
+    async def mock_stream():
+        yield __import__("json").dumps(expected_tree).encode()
+
+    mock_response.aiter_bytes = mock_stream
+    mock_response.__aenter__ = AsyncMock(return_value=mock_response)
+    mock_response.__aexit__ = AsyncMock(return_value=None)
+    mock_response.raise_for_status = MagicMock(return_value=None)
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value
+        mock_instance.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        result = await GitHubOAuthService.get_repository_git_tree(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            tree_sha="a" * 40,
+        )
+
+    assert result == expected_tree
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "tree_sha",
+    ["", "invalid", "a" * 39, "a" * 41, "g" * 40],
+)
+async def test_get_repository_git_tree_rejects_invalid_sha(tree_sha):
+    with pytest.raises(ValueError, match="Invalid Git tree SHA"):
+        await GitHubOAuthService.get_repository_git_tree(
+            "test_token",
+            "test-user",
+            "test-repo",
+            tree_sha,
+        )
+
+
+@pytest.mark.anyio
+async def test_get_repository_git_tree_rejects_truncated_tree():
+    import json
+
+    tree = {
+        "truncated": True,
+        "tree": [],
+    }
+
+    async def mock_stream():
+        yield json.dumps(tree).encode()
+
+    mock_response = MagicMock()
+    mock_response.aiter_bytes = mock_stream
+    mock_response.__aenter__ = AsyncMock(return_value=mock_response)
+    mock_response.__aexit__ = AsyncMock(return_value=None)
+    mock_response.raise_for_status = MagicMock(return_value=None)
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="truncated"):
+            await GitHubOAuthService.get_repository_git_tree(
+                "test_token",
+                "test-user",
+                "test-repo",
+                "a" * 40,
+            )
+
+
+
+def create_mock_blob_response(content: bytes):
+    async def mock_aiter_bytes():
+        yield content
+
+    response = MagicMock()
+    response.aiter_bytes = mock_aiter_bytes
+    response.__aenter__ = AsyncMock(return_value=response)
+    response.__aexit__ = AsyncMock(return_value=None)
+    response.raise_for_status = MagicMock(return_value=None)
+
+    return response
+
+
+@pytest.mark.anyio
+async def test_get_git_blob():
+    source_code = "def hello():\n    return 'Hello World'\n"
+    encoded = base64.b64encode(source_code.encode()).decode()
+
+    response_data = {
+        "sha": "a" * 40,
+        "encoding": "base64",
+        "size": len(source_code.encode()),
+        "content": encoded,
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        result = await GitHubOAuthService.get_git_blob(
+            "test_token",
+            "test-user",
+            "test-repo",
+            "a" * 40,
+        )
+
+    assert result == source_code
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "blob_sha",
+    ["", "invalid", "a" * 39, "a" * 41, "g" * 40],
+)
+async def test_get_git_blob_rejects_invalid_sha(blob_sha):
+    with pytest.raises(ValueError, match="Invalid Git blob SHA"):
+        await GitHubOAuthService.get_git_blob(
+            "test_token",
+            "test-user",
+            "test-repo",
+            blob_sha,
+        )
+
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_unsupported_encoding():
+    response_data = {
+        "encoding": "utf-8",
+        "content": "hello",
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="unsupported blob encoding"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_mismatched_sha():
+    response_data = {
+        "sha": "b" * 40,
+        "size": 5,
+        "encoding": "base64",
+        "content": base64.b64encode(b"hello").decode(),
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="mismatched Git blob SHA"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "declared_size",
+    [None, -1, True, "5"],
+)
+async def test_get_git_blob_rejects_invalid_declared_size(declared_size):
+    response_data = {
+        "sha": "a" * 40,
+        "size": declared_size,
+        "encoding": "base64",
+        "content": base64.b64encode(b"hello").decode(),
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="invalid Git blob size"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_declared_size_mismatch():
+    response_data = {
+        "sha": "a" * 40,
+        "size": 10,
+        "encoding": "base64",
+        "content": base64.b64encode(b"hello").decode(),
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="size does not match its metadata",
+        ):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_invalid_base64():
+    response_data = {
+        "sha": "a" * 40,
+        "size": 10,
+        "encoding": "base64",
+        "content": "%%%invalid-base64%%%",
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="invalid Base64"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_binary_content():
+    response_data = {
+        "sha": "a" * 40,
+        "size": 2,
+        "encoding": "base64",
+        "content": base64.b64encode(b"\xff\xfe").decode(),
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="not valid UTF-8"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_oversized_content(monkeypatch):
+    monkeypatch.setattr(
+        GitHubOAuthService,
+        "MAX_GIT_BLOB_CONTENT_BYTES",
+        3,
+    )
+
+    response_data = {
+        "sha": "a" * 40,
+        "size": 3,
+        "encoding": "base64",
+        "content": base64.b64encode(b"four").decode(),
+    }
+
+    mock_response = create_mock_blob_response(
+        json.dumps(response_data).encode()
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="exceeds the allowed file size"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+
+@pytest.mark.anyio
+async def test_get_git_blob_rejects_oversized_response(monkeypatch):
+    monkeypatch.setattr(
+        GitHubOAuthService,
+        "MAX_GIT_BLOB_RESPONSE_BYTES",
+        10,
+    )
+
+    mock_response = create_mock_blob_response(b"x" * 11)
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.stream = MagicMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError, match="response exceeds the allowed size"):
+            await GitHubOAuthService.get_git_blob(
+                "test_token", "test-user", "test-repo", "a" * 40
+            )

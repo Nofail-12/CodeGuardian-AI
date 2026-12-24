@@ -61,6 +61,33 @@ class Settings(BaseSettings):
         repr=False,
     )
 
+    # Docker test sandbox
+    SANDBOX_EXECUTION_TIMEOUT_SECONDS: int = Field(
+        default=30,
+        ge=1,
+        le=120,
+    )
+
+    SANDBOX_MEMORY_LIMIT: str = "256m"
+
+    SANDBOX_CPU_LIMIT: float = Field(
+        default=0.5,
+        gt=0,
+        le=2.0,
+    )
+
+    SANDBOX_PIDS_LIMIT: int = Field(
+        default=64,
+        ge=1,
+        le=128,
+    )
+
+    SANDBOX_MAX_OUTPUT_BYTES: int = Field(
+        default=1_000_000,
+        ge=1024,
+        le=5_000_000,
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:

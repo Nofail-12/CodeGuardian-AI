@@ -26,6 +26,14 @@ def test_generated_test_input_accepts_valid_data():
         "app/test_auth.py",
         "tests/test_auth.txt",
         r"tests\test_auth.py",
+        "/tests/test_auth.py",
+        "C:/tests/test_auth.py",
+        "tests//test_auth.py",
+        "tests/./test_auth.py",
+        "tests/",
+        "tests/\x00test_auth.py",
+        "tests/.hidden.py",
+        "tests/.hidden/test_auth.py",
     ],
 )
 def test_generated_test_input_rejects_invalid_paths(file_path):
