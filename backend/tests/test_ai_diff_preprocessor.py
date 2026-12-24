@@ -150,3 +150,70 @@ def test_preprocess_rejects_non_dictionary_file():
         match="invalid file data",
     ):
         AIDiffPreprocessor.preprocess(["invalid"])
+
+
+def test_preprocess_redacts_secrets_from_ai_patch():
+    original_patch = (
+        "@@ -1,2 +1,3 @@\n"
+        '+password = "my-secret-password"'
+    )
+
+    result = AIDiffPreprocessor.preprocess(
+        [create_file(patch=original_patch)]
+    )
+
+    processed_file = result.files[0]
+
+    assert "my-secret-password" not in processed_file["patch"]
+    assert "[REDACTED]" in processed_file["patch"]
+    assert processed_file["secrets_detected"] == 1
+
+
+def test_preprocess_preserves_original_patch():
+    original_patch = (
+        '@@ -1,2 +1,3 @@\n+api_key = "private-secret-123"'
+    )
+
+    result = AIDiffPreprocessor.preprocess(
+        [create_file(patch=original_patch)]
+    )
+
+    processed_file = result.files[0]
+
+    assert processed_file["original_patch"] == original_patch
+    assert "private-secret-123" not in processed_file["patch"]
+
+
+def test_preprocess_reports_total_secrets_detected():
+    files = [
+        create_file(
+            filename="app/auth.py",
+            patch='@@ -1 +1 @@\n+password = "secret-one"',
+        ),
+        create_file(
+            filename="app/config.py",
+            patch='@@ -1 +1 @@\n+api_key = "secret-two"',
+        ),
+    ]
+
+    result = AIDiffPreprocessor.preprocess(files)
+
+    assert result.total_secrets_detected == 2
+
+
+def test_preprocess_preserves_patch_without_secrets():
+    patch = (
+        "@@ -1,2 +1,3 @@\n"
+        "+def calculate_total(price, tax):\n"
+        "+    return price + tax"
+    )
+
+    result = AIDiffPreprocessor.preprocess(
+        [create_file(patch=patch)]
+    )
+
+    processed_file = result.files[0]
+
+    assert processed_file["patch"] == patch
+    assert processed_file["original_patch"] == patch
+    assert processed_file["secrets_detected"] == 0

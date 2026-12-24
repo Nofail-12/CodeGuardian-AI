@@ -10,6 +10,14 @@ class ReviewPrompt:
 
 
 class AIReviewPromptBuilder:
+    AI_SAFE_FILE_FIELDS = (
+    "filename",
+    "status",
+    "additions",
+    "deletions",
+    "changes",
+    "patch",
+)
     """Build structured prompts for AI-powered pull request reviews."""
 
     SYSTEM_INSTRUCTION = """
@@ -117,13 +125,22 @@ Do not invent findings merely to produce a non-empty review.
     ) -> ReviewPrompt:
         """Build a review prompt from structured pull request data."""
 
+        safe_files = [
+            {
+                field: file[field]
+                for field in cls.AI_SAFE_FILE_FIELDS
+                if field in file
+            }
+            for file in files
+        ]
+
         pull_request_data = {
             "repository": repository,
             "pull_request_number": pull_request_number,
             "title": pull_request_title,
             "base_sha": base_sha,
             "head_sha": head_sha,
-            "changed_files": files,
+            "changed_files": safe_files,
         }
 
         serialized_data = json.dumps(

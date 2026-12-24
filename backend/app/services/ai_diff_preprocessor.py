@@ -1,6 +1,8 @@
 
 from dataclasses import dataclass, field
 
+from app.services.secret_redactor import SecretRedactor
+
 
 @dataclass(frozen=True)
 class DiffPreprocessingResult:
@@ -17,9 +19,16 @@ class DiffPreprocessingResult:
     def skipped_count(self) -> int:
         return len(self.skipped_files)
 
+    @property
+    def total_secrets_detected(self) -> int:
+        return sum(
+            file["secrets_detected"]
+            for file in self.files
+        )
+
 
 class AIDiffPreprocessor:
-    """Validate and limit pull request diffs before AI analysis."""
+    """Validate, limit and redact pull request diffs."""
 
     MAX_FILES = 40
     MAX_PATCH_SIZE = 12_000
@@ -40,7 +49,7 @@ class AIDiffPreprocessor:
         cls,
         changed_files: list[dict],
     ) -> DiffPreprocessingResult:
-        """Validate files and select patches within configured limits."""
+        """Validate files and prepare safe patches for AI analysis."""
 
         if not isinstance(changed_files, list):
             raise ValueError("Changed files must be a list.")
@@ -119,6 +128,13 @@ class AIDiffPreprocessor:
                 )
                 continue
 
+            try:
+                redaction_result = SecretRedactor.redact(patch)
+            except Exception as exc:
+                raise ValueError(
+                    "Could not safely redact a pull request patch."
+                ) from exc
+
             processed_files.append(
                 {
                     "filename": filename,
@@ -126,7 +142,11 @@ class AIDiffPreprocessor:
                     "additions": additions,
                     "deletions": deletions,
                     "changes": changes,
-                    "patch": patch,
+                    "original_patch": patch,
+                    "patch": redaction_result.redacted_text,
+                    "secrets_detected": (
+                        redaction_result.secrets_detected
+                    ),
                 }
             )
 
