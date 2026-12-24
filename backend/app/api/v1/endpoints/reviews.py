@@ -8,21 +8,21 @@ from app.api.dependencies import get_current_user
 from app.core.database import get_db
 from app.models.user import User
 from app.repositories.code_review_repository import CodeReviewRepository
+from app.repositories.generated_test_repository import (
+    GeneratedTestRepository,
+)
 from app.repositories.github_oauth_connection_repository import (
     GitHubOAuthConnectionRepository,
 )
+from app.repositories.test_run_repository import TestRunRepository
+from app.schemas.generated_test import GeneratedTestResponse
 from app.schemas.review import CodeReviewResponse
+from app.schemas.test_run import TestRunResponse
 from app.services.ai_review_service import (
     AIReviewAccessError,
     AIReviewService,
     AIReviewServiceError,
 )
-from app.services.gemini_provider import GeminiProviderError
-
-from app.repositories.generated_test_repository import (
-    GeneratedTestRepository,
-)
-from app.schemas.generated_test import GeneratedTestResponse
 from app.services.ai_test_generation_service import (
     AITestGenerationAccessError,
     AITestGenerationService,
@@ -30,6 +30,12 @@ from app.services.ai_test_generation_service import (
     AITestGenerationValidationError,
 )
 from app.services.gemini_provider import GeminiProviderError
+from app.services.test_execution_service import (
+    TestExecutionAccessError,
+    TestExecutionService,
+    TestExecutionServiceError,
+    TestExecutionValidationError,
+)
 
 
 router = APIRouter(tags=["Code Reviews"])
@@ -184,5 +190,81 @@ def get_generated_tests(
         )
 
     return GeneratedTestRepository(
+        db
+    ).get_by_code_review_id(review.id)
+
+
+@router.post(
+    "/reviews/{review_id}/execute-tests",
+    response_model=TestRunResponse,
+    status_code=201,
+)
+async def execute_tests(
+    review_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Execute generated tests for an owned code review."""
+
+    try:
+        return await TestExecutionService(db).execute_tests(
+            user_id=current_user.id,
+            review_id=review_id,
+        )
+
+    except TestExecutionAccessError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found or access denied.",
+        ) from exc
+
+    except TestExecutionValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Generated tests failed safety validation.",
+        ) from exc
+
+    except TestExecutionServiceError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+
+@router.get(
+    "/reviews/{review_id}/test-runs",
+    response_model=list[TestRunResponse],
+)
+def get_test_runs(
+    review_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve execution history for an owned code review."""
+
+    connection = GitHubOAuthConnectionRepository(
+        db
+    ).get_by_user_id(current_user.id)
+
+    if connection is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found.",
+        )
+
+    review = CodeReviewRepository(
+        db
+    ).get_by_id_and_connection_id(
+        review_id=review_id,
+        connection_id=connection.id,
+    )
+
+    if review is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found.",
+        )
+
+    return TestRunRepository(
         db
     ).get_by_code_review_id(review.id)
