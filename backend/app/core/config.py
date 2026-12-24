@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "postgresql+psycopg://localhost/codeguardian"
 
-    OPENAI_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = Field(default=None, repr=False)
 
     GITHUB_CLIENT_ID: str | None = None
     GITHUB_CLIENT_SECRET: str | None = Field(
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
         repr=False,
     )
 
-        # JWT authentication
+    # JWT authentication
     JWT_SECRET_KEY: str = Field(
         default="",
         repr=False,

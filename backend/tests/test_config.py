@@ -17,6 +17,6 @@ def test_empty_credentials_are_none():
         _env_file=None,
     )
 
-    assert settings.OPENAI_API_KEY is None
+    assert settings.GEMINI_API_KEY is None
     assert settings.GITHUB_CLIENT_ID is None
     assert settings.GITHUB_CLIENT_SECRET is None

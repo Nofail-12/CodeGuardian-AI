@@ -1,0 +1,111 @@
+import httpx
+from google import genai
+from google.genai import errors, types
+from pydantic import ValidationError
+
+from app.core.config import get_settings
+from app.schemas.ai_review import AIReviewResponse
+
+
+class GeminiProviderError(Exception):
+    """Base exception for Gemini provider failures."""
+
+
+class GeminiAuthenticationError(GeminiProviderError):
+    """Gemini authentication or permission failure."""
+
+
+class GeminiRateLimitError(GeminiProviderError):
+    """Gemini API rate limit or quota exceeded."""
+
+
+class GeminiUnavailableError(GeminiProviderError):
+    """Gemini service or network is temporarily unavailable."""
+
+
+class GeminiRequestError(GeminiProviderError):
+    """Gemini rejected the request."""
+
+
+class GeminiResponseError(GeminiProviderError):
+    """Gemini returned an empty or invalid response."""
+
+
+class GeminiProvider:
+    """Handles communication with the Google Gemini API."""
+
+    def __init__(self):
+        settings = get_settings()
+
+        if not settings.GEMINI_API_KEY:
+            raise RuntimeError(
+                "GEMINI_API_KEY is not configured."
+            )
+
+        self.client = genai.Client(
+            api_key=settings.GEMINI_API_KEY
+        )
+
+        self.model_name = "gemini-2.5-flash"
+
+    async def generate_review(
+        self,
+        prompt: str,
+    ) -> AIReviewResponse:
+        """Generate a structured code review using Gemini."""
+
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=self.model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=AIReviewResponse,
+                    temperature=0.1,
+                ),
+            )
+
+        except errors.ClientError as exc:
+            if exc.code in (401, 403):
+                raise GeminiAuthenticationError(
+                    "Gemini authentication or permission failed."
+                ) from exc
+
+            if exc.code == 429:
+                raise GeminiRateLimitError(
+                    "Gemini API rate limit or quota exceeded."
+                ) from exc
+
+            raise GeminiRequestError(
+                "Gemini rejected the review request."
+            ) from exc
+
+        except errors.ServerError as exc:
+            raise GeminiUnavailableError(
+                "Gemini service is temporarily unavailable."
+            ) from exc
+
+        except httpx.HTTPError as exc:
+            raise GeminiUnavailableError(
+                "Could not connect to the Gemini service."
+            ) from exc
+
+        except errors.APIError as exc:
+            raise GeminiProviderError(
+                "An unexpected Gemini API error occurred."
+            ) from exc
+
+        if not response.text:
+            raise GeminiResponseError(
+                "Gemini returned an empty response."
+            )
+
+        try:
+            return AIReviewResponse.model_validate_json(
+                response.text
+            )
+
+        except ValidationError as exc:
+            raise GeminiResponseError(
+                "Gemini returned a response that failed validation."
+            ) from exc
