@@ -1,0 +1,78 @@
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.code_review import CodeReview
+
+
+class CodeReviewRepository:
+    """Handles database operations for code reviews."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get_by_id(
+        self,
+        review_id: uuid.UUID,
+    ) -> CodeReview | None:
+        statement = select(CodeReview).where(
+            CodeReview.id == review_id
+        )
+
+        return self.db.scalar(statement)
+
+    def get_by_pull_request_id(
+        self,
+        pull_request_id: uuid.UUID,
+    ) -> list[CodeReview]:
+        statement = (
+            select(CodeReview)
+            .where(
+                CodeReview.pull_request_id == pull_request_id
+            )
+            .order_by(CodeReview.created_at.desc())
+        )
+
+        return list(self.db.scalars(statement).all())
+
+    def create(
+        self,
+        pull_request_id: uuid.UUID,
+        status: str = "pending",
+    ) -> CodeReview:
+        review = CodeReview(
+            pull_request_id=pull_request_id,
+            status=status,
+        )
+
+        self.db.add(review)
+        self.db.flush()
+
+        return review
+
+    def update(
+        self,
+        review: CodeReview,
+        **updates,
+    ) -> CodeReview:
+        allowed_fields = {
+            "status",
+            "summary",
+            "model_name",
+            "started_at",
+            "completed_at",
+        }
+
+        for field, value in updates.items():
+            if field not in allowed_fields:
+                raise ValueError(
+                    f"Field cannot be updated: {field}"
+                )
+
+            setattr(review, field, value)
+
+        self.db.flush()
+
+        return review
