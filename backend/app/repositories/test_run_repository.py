@@ -61,6 +61,7 @@ class TestRunRepository:
         execution_summary: str | None = None,
         started_at: datetime | None = None,
         completed_at: datetime | None = None,
+        report: dict | None = None,
     ) -> TestRun:
         if status is not None:
             test_run.status = status
@@ -76,6 +77,9 @@ class TestRunRepository:
 
         if completed_at is not None:
             test_run.completed_at = completed_at
+
+        if report is not None:
+            test_run.report = report
 
         self.db.flush()
 

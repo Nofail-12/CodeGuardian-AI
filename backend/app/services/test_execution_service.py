@@ -221,6 +221,11 @@ class TestExecutionService:
                 exit_code=execution_result.exit_code,
                 execution_summary=execution_summary,
                 completed_at=completed_at,
+                report=(
+                    execution_result.report.model_dump(mode="json")
+                    if execution_result.report is not None
+                    else None
+                ),
             )
 
             self.db.commit()

@@ -10,8 +10,8 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.core.database import Base
 
@@ -52,6 +52,11 @@ class TestRun(Base):
 
     execution_summary: Mapped[str | None] = mapped_column(
         Text,
+        nullable=True,
+    )
+
+    report: Mapped[dict | None] = mapped_column(
+        JSONB,
         nullable=True,
     )
 

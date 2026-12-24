@@ -16,6 +16,11 @@ from app.services.test_execution_service import (
     TestExecutionValidationError,
 )
 
+from app.schemas.test_execution_report import (
+    TestCaseReport,
+    TestExecutionReport,
+)
+
 
 @pytest.fixture
 def client():
@@ -104,6 +109,47 @@ def test_execute_tests_success(authenticated_client):
     mock_service.return_value.execute_tests.assert_awaited_once_with(
         user_id=user.id,
         review_id=review_id,
+    )
+
+
+def test_execute_tests_returns_structured_report(authenticated_client):
+    client, _ = authenticated_client
+    review_id = uuid4()
+    test_run = create_test_run(review_id)
+
+    test_run.report = TestExecutionReport(
+        total_tests=1,
+        passed=1,
+        duration_seconds=0.12,
+        tests=[
+            TestCaseReport(
+                node_id="tests/test_example.py::test_example",
+                outcome="passed",
+                duration_seconds=0.12,
+            )
+        ],
+    )
+
+    with patch(
+        "app.api.v1.endpoints.reviews.TestExecutionService"
+    ) as mock_service:
+        mock_service.return_value.execute_tests = AsyncMock(
+            return_value=test_run
+        )
+
+        response = client.post(
+            f"/api/v1/reviews/{review_id}/execute-tests"
+        )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["report"]["total_tests"] == 1
+    assert data["report"]["passed"] == 1
+    assert data["report"]["tests"][0]["outcome"] == "passed"
+    assert data["report"]["tests"][0]["node_id"] == (
+        "tests/test_example.py::test_example"
     )
 
 

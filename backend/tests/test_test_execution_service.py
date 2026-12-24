@@ -12,6 +12,11 @@ from app.services.test_execution_service import (
     TestExecutionValidationError,
 )
 
+from app.schemas.test_execution_report import (
+    TestCaseReport,
+    TestExecutionReport,
+)
+
 
 def create_generated_test(
     file_path="tests/test_example.py",
@@ -66,6 +71,7 @@ def mock_docker_service():
             execution_time_seconds=0.05,
             timed_out=False,
             output_truncated=False,
+            report=None,
         )
     )
     return service
@@ -267,6 +273,53 @@ async def test_execute_tests_success(
 
 
 @pytest.mark.anyio
+async def test_execute_tests_persists_structured_report(
+    service,
+    mock_docker_service,
+):
+    report = TestExecutionReport(
+        total_tests=2,
+        passed=1,
+        failed=1,
+        duration_seconds=0.25,
+        tests=[
+            TestCaseReport(
+                node_id="tests/test_example.py::test_success",
+                outcome="passed",
+                duration_seconds=0.10,
+            ),
+            TestCaseReport(
+                node_id="tests/test_example.py::test_failure",
+                outcome="failed",
+                duration_seconds=0.15,
+                failure_details="AssertionError: expected 2, got 1",
+            ),
+        ],
+    )
+
+    mock_docker_service.execute.return_value = SimpleNamespace(
+        status="failed",
+        exit_code=1,
+        stdout="1 passed, 1 failed",
+        stderr="",
+        execution_time_seconds=0.25,
+        timed_out=False,
+        output_truncated=False,
+        report=report,
+    )
+
+    await service.execute_tests(uuid4(), uuid4())
+
+    final_update = service.test_run_repository.update.call_args_list[-1]
+
+    assert final_update.kwargs["report"] == report.model_dump(mode="json")
+    assert final_update.kwargs["report"]["total_tests"] == 2
+    assert final_update.kwargs["report"]["tests"][1]["failure_details"] == (
+        "AssertionError: expected 2, got 1"
+    )
+
+
+@pytest.mark.anyio
 async def test_execute_tests_persists_failed_test_result(
     service,
     mock_db,
@@ -281,6 +334,7 @@ async def test_execute_tests_persists_failed_test_result(
         execution_time_seconds=0.08,
         timed_out=False,
         output_truncated=False,
+        report=None,
     )
 
     test_run = service.test_run_repository.create.return_value
@@ -319,6 +373,7 @@ async def test_execute_tests_persists_timed_out_result(
         execution_time_seconds=30.0,
         timed_out=True,
         output_truncated=False,
+        report=None,
     )
 
     await service.execute_tests(uuid4(), uuid4())
@@ -447,6 +502,7 @@ async def test_execute_tests_rejects_unsupported_docker_status(
         execution_time_seconds=0.1,
         timed_out=False,
         output_truncated=False,
+        report=None,
     )
 
     with pytest.raises(

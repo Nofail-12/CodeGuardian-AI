@@ -11,6 +11,11 @@ from app.api.dependencies import get_current_user
 from app.core.database import get_db
 from app.main import app
 
+from app.schemas.test_execution_report import (
+    TestCaseReport,
+    TestExecutionReport,
+)
+
 
 @pytest.fixture
 def client():
@@ -80,6 +85,21 @@ def test_get_test_runs_success(authenticated_client):
         create_test_run(review_id, status="failed"),
     ]
 
+    test_runs[0].report = TestExecutionReport(
+        total_tests=1,
+        passed=1,
+        duration_seconds=0.12,
+        tests=[
+            TestCaseReport(
+                node_id="tests/test_example.py::test_example",
+                outcome="passed",
+                duration_seconds=0.12,
+            )
+        ],
+    )
+
+    test_runs[1].report = None
+
     with (
         patch(
             "app.api.v1.endpoints.reviews.GitHubOAuthConnectionRepository"
@@ -116,6 +136,12 @@ def test_get_test_runs_success(authenticated_client):
     assert data[0]["status"] == "passed"
     assert data[1]["id"] == str(test_runs[1].id)
     assert data[1]["status"] == "failed"
+    assert data[0]["report"]["total_tests"] == 1
+    assert data[0]["report"]["passed"] == 1
+    assert data[0]["report"]["tests"][0]["outcome"] == "passed"
+
+    # Older test runs without structured reports remain compatible.
+    assert data[1]["report"] is None
 
     mock_connection_repository.return_value.get_by_user_id.assert_called_once_with(
         user.id
