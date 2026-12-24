@@ -4,6 +4,9 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.pull_request import PullRequest
+from app.models.repository import Repository
+
 from app.models.code_review import CodeReview
 
 
@@ -76,3 +79,25 @@ class CodeReviewRepository:
         self.db.flush()
 
         return review
+    def get_by_id_and_connection_id(
+        self,
+        review_id: uuid.UUID,
+        connection_id: uuid.UUID,
+    ) -> CodeReview | None:
+        statement = (
+            select(CodeReview)
+            .join(
+                PullRequest,
+                CodeReview.pull_request_id == PullRequest.id,
+            )
+            .join(
+                Repository,
+                PullRequest.repository_id == Repository.id,
+            )
+            .where(
+                CodeReview.id == review_id,
+                Repository.github_oauth_connection_id == connection_id,
+            )
+        )
+
+        return self.db.scalar(statement)

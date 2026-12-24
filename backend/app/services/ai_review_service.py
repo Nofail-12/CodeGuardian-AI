@@ -23,6 +23,9 @@ from app.services.pull_request_diff_service import (
 class AIReviewServiceError(Exception):
     """Base exception for AI review orchestration failures."""
 
+class AIReviewAccessError(AIReviewServiceError):
+    """Raised when a user cannot access the requested pull request."""
+
 
 class AIReviewService:
     """Orchestrates AI-powered pull request code reviews."""
@@ -55,10 +58,15 @@ class AIReviewService:
         """Analyze a pull request and persist its validated review."""
 
         # 1. Retrieve the pull request diff.
-        diff = await self.diff_service.get_pull_request_diff(
-            user_id=user_id,
-            pull_request_id=pull_request_id,
-        )
+        try:
+            diff = await self.diff_service.get_pull_request_diff(
+                user_id=user_id,
+                pull_request_id=pull_request_id,
+            )
+        except ValueError as exc:
+            raise AIReviewAccessError(
+                "Pull request not found or access denied."
+            ) from exc
 
         # 2. Create and persist an in-progress review.
         review = self.review_repository.create(
