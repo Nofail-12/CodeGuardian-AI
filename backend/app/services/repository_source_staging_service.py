@@ -1,5 +1,14 @@
 
-from pathlib import PurePosixPath
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from app.core.github_token_encryption import decrypt_github_token
+from app.repositories.github_oauth_connection_repository import (
+    GitHubOAuthConnectionRepository,
+)
+from app.repositories.pull_request_repository import PullRequestRepository
+from app.services.github_oauth_service import GitHubOAuthService
 
 
 class RepositorySourceStagingError(Exception):
@@ -36,6 +45,116 @@ class RepositorySourceStagingService:
         "credentials.py",
     }
 
+    def __init__(self, db: Session):
+        self.db = db
+        self.connection_repository = GitHubOAuthConnectionRepository(db)
+        self.pull_request_repository = PullRequestRepository(db)
+
+    async def get_repository_source(
+        self,
+        user_id: UUID,
+        pull_request_id: UUID,
+    ) -> dict:
+        """Retrieve validated source files at the PR head commit."""
+
+        connection = self.connection_repository.get_by_user_id(user_id)
+
+        if connection is None:
+            raise RepositorySourceStagingError(
+                "GitHub OAuth connection not found."
+            )
+
+        pull_request = (
+            self.pull_request_repository.get_by_id_and_connection_id(
+                pull_request_id=pull_request_id,
+                connection_id=connection.id,
+            )
+        )
+
+        if pull_request is None:
+            raise RepositorySourceStagingError(
+                "Pull request not found or access denied."
+            )
+
+        repository = pull_request.repository
+
+        if repository is None:
+            raise RepositorySourceStagingError(
+                "Pull request repository not found."
+            )
+
+        parts = repository.full_name.split("/")
+
+        if len(parts) != 2 or not all(parts):
+            raise RepositorySourceStagingError(
+                "Stored repository name is invalid."
+            )
+
+        owner, repo_name = parts
+
+        if (
+            not isinstance(pull_request.head_sha, str)
+            or len(pull_request.head_sha) not in (40, 64)
+            or any(
+                char not in "0123456789abcdefABCDEF"
+                for char in pull_request.head_sha
+            )
+        ):
+            raise RepositorySourceStagingError(
+                "Pull request contains an invalid head commit SHA."
+            )
+
+        try:
+            github_token = decrypt_github_token(
+                connection.encrypted_access_token
+            )
+
+            tree = await GitHubOAuthService.get_repository_git_tree(
+                access_token=github_token,
+                owner=owner,
+                repo=repo_name,
+                tree_sha=pull_request.head_sha,
+            )
+
+            selected_files = self.select_source_files(tree)
+
+            source_files = []
+
+            for file in selected_files:
+                content = await GitHubOAuthService.get_git_blob(
+                    access_token=github_token,
+                    owner=owner,
+                    repo=repo_name,
+                    blob_sha=file["sha"],
+                )
+
+                if len(content.encode("utf-8")) != file["size"]:
+                    raise RepositorySourceStagingError(
+                        "Retrieved source file size does not match Git tree."
+                    )
+
+                source_files.append(
+                    {
+                        **file,
+                        "content": content,
+                    }
+                )
+
+        except RepositorySourceStagingError:
+            raise
+        except Exception as exc:
+            raise RepositorySourceStagingError(
+                "Unable to retrieve repository source."
+            ) from exc
+
+        return {
+            "pull_request_id": str(pull_request.id),
+            "repository": repository.full_name,
+            "head_sha": pull_request.head_sha,
+            "total_files": len(source_files),
+            "total_size": sum(file["size"] for file in source_files),
+            "files": source_files,
+        }
     
     @classmethod
     def select_source_files(cls, tree_response: dict) -> list[dict]:

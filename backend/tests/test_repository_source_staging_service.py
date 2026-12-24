@@ -1,10 +1,79 @@
 
 import pytest
 
+from uuid import uuid4
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import Session
+
+from app.core.database import engine
+from app.models.user import User
+from app.models.github_oauth_connection import GitHubOAuthConnection
+from app.models.repository import Repository
+from app.models.pull_request import PullRequest
+
 from app.services.repository_source_staging_service import (
     RepositorySourceStagingError,
     RepositorySourceStagingService,
 )
+
+@pytest.fixture
+def db():
+    connection = engine.connect()
+    transaction = connection.begin()
+
+    session = Session(
+        bind=connection,
+        join_transaction_mode="create_savepoint",
+    )
+
+    try:
+        yield session
+    finally:
+        session.close()
+        transaction.rollback()
+        connection.close()
+
+
+@pytest.fixture
+def setup_source_pull_request(db):
+    user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"source_user_{uuid4().hex[:8]}",
+    )
+    db.add(user)
+    db.flush()
+
+    connection = GitHubOAuthConnection(
+        user_id=user.id,
+        encrypted_access_token="encrypted_test_token",
+    )
+    db.add(connection)
+    db.flush()
+
+    repository = Repository(
+        github_repo_id=uuid4().int % 1_000_000_000 + 1,
+        full_name="test-user/test-repo",
+        default_branch="main",
+        is_private=False,
+        github_oauth_connection_id=connection.id,
+    )
+    db.add(repository)
+    db.flush()
+
+    pull_request = PullRequest(
+        github_pr_id=uuid4().int % 1_000_000_000 + 1,
+        pr_number=12,
+        title="Add authentication",
+        state="open",
+        head_sha="a" * 40,
+        base_sha="b" * 40,
+        repository_id=repository.id,
+    )
+    db.add(pull_request)
+    db.flush()
+
+    return user, connection, repository, pull_request
 
 
 def make_blob(
@@ -329,3 +398,250 @@ def test_reject_unknown_hidden_directory():
 
     with pytest.raises(RepositorySourceStagingError):
         RepositorySourceStagingService.select_source_files(tree)
+
+@pytest.mark.anyio
+async def test_get_repository_source_success(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    content = "def hello():\n    return 'Hello'\n"
+
+    tree = make_tree(
+        make_blob(
+            path="app/main.py",
+            size=len(content.encode("utf-8")),
+        )
+    )
+
+    with (
+        patch(
+            "app.services.repository_source_staging_service.decrypt_github_token",
+            return_value="github_test_token",
+        ),
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_repository_git_tree",
+            new_callable=AsyncMock,
+            return_value=tree,
+        ) as mock_tree,
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_git_blob",
+            new_callable=AsyncMock,
+            return_value=content,
+        ) as mock_blob,
+    ):
+        result = await RepositorySourceStagingService(
+            db
+        ).get_repository_source(
+            user_id=user.id,
+            pull_request_id=pull_request.id,
+        )
+
+    assert result["pull_request_id"] == str(pull_request.id)
+    assert result["repository"] == "test-user/test-repo"
+    assert result["head_sha"] == "a" * 40
+    assert result["total_files"] == 1
+    assert result["total_size"] == len(content.encode("utf-8"))
+
+    assert result["files"][0]["path"] == "app/main.py"
+    assert result["files"][0]["content"] == content
+
+    mock_tree.assert_awaited_once()
+    mock_blob.assert_awaited_once()
+
+@pytest.mark.anyio
+async def test_get_repository_source_rejects_missing_connection(db):
+    user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"no_connection_{uuid4().hex[:8]}",
+    )
+    db.add(user)
+    db.flush()
+
+    with pytest.raises(
+        RepositorySourceStagingError,
+        match="GitHub OAuth connection not found",
+    ):
+        await RepositorySourceStagingService(
+            db
+        ).get_repository_source(
+            user_id=user.id,
+            pull_request_id=uuid4(),
+        )
+
+@pytest.mark.anyio
+async def test_get_repository_source_rejects_other_user(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    other_user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"other_source_{uuid4().hex[:8]}",
+    )
+    db.add(other_user)
+    db.flush()
+
+    other_connection = GitHubOAuthConnection(
+        user_id=other_user.id,
+        encrypted_access_token="another_encrypted_token",
+    )
+    db.add(other_connection)
+    db.flush()
+
+    with pytest.raises(
+        RepositorySourceStagingError,
+        match="Pull request not found or access denied",
+    ):
+        await RepositorySourceStagingService(
+            db
+        ).get_repository_source(
+            user_id=other_user.id,
+            pull_request_id=pull_request.id,
+        )
+
+@pytest.mark.anyio
+async def test_get_repository_source_rejects_invalid_repository_name(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    repository.full_name = "invalid/repository/name"
+    db.flush()
+
+    with pytest.raises(
+        RepositorySourceStagingError,
+        match="Stored repository name is invalid",
+    ):
+        await RepositorySourceStagingService(
+            db
+        ).get_repository_source(
+            user_id=user.id,
+            pull_request_id=pull_request.id,
+        )
+@pytest.mark.anyio
+async def test_get_repository_source_rejects_invalid_head_sha(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    pull_request.head_sha = "invalid_sha"
+    db.flush()
+
+    with pytest.raises(
+        RepositorySourceStagingError,
+        match="invalid head commit SHA",
+    ):
+        await RepositorySourceStagingService(
+            db
+        ).get_repository_source(
+            user_id=user.id,
+            pull_request_id=pull_request.id,
+        )
+
+@pytest.mark.anyio
+async def test_get_repository_source_handles_tree_failure(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    with (
+        patch(
+            "app.services.repository_source_staging_service.decrypt_github_token",
+            return_value="github_test_token",
+        ),
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_repository_git_tree",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("GitHub unavailable"),
+        ),
+    ):
+        with pytest.raises(
+            RepositorySourceStagingError,
+            match="Unable to retrieve repository source",
+        ):
+            await RepositorySourceStagingService(
+                db
+            ).get_repository_source(
+                user_id=user.id,
+                pull_request_id=pull_request.id,
+            )
+
+@pytest.mark.anyio
+async def test_get_repository_source_handles_blob_failure(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    tree = make_tree(make_blob())
+
+    with (
+        patch(
+            "app.services.repository_source_staging_service.decrypt_github_token",
+            return_value="github_test_token",
+        ),
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_repository_git_tree",
+            new_callable=AsyncMock,
+            return_value=tree,
+        ),
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_git_blob",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("Blob unavailable"),
+        ),
+    ):
+        with pytest.raises(
+            RepositorySourceStagingError,
+            match="Unable to retrieve repository source",
+        ):
+            await RepositorySourceStagingService(
+                db
+            ).get_repository_source(
+                user_id=user.id,
+                pull_request_id=pull_request.id,
+            )
+
+@pytest.mark.anyio
+async def test_get_repository_source_rejects_blob_size_mismatch(
+    db,
+    setup_source_pull_request,
+):
+    user, connection, repository, pull_request = setup_source_pull_request
+
+    tree = make_tree(
+        make_blob(path="app/main.py", size=100)
+    )
+
+    with (
+        patch(
+            "app.services.repository_source_staging_service.decrypt_github_token",
+            return_value="github_test_token",
+        ),
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_repository_git_tree",
+            new_callable=AsyncMock,
+            return_value=tree,
+        ),
+        patch(
+            "app.services.repository_source_staging_service.GitHubOAuthService.get_git_blob",
+            new_callable=AsyncMock,
+            return_value="short content",
+        ),
+    ):
+        with pytest.raises(
+            RepositorySourceStagingError,
+            match="Retrieved source file size does not match Git tree",
+        ):
+            await RepositorySourceStagingService(
+                db
+            ).get_repository_source(
+                user_id=user.id,
+                pull_request_id=pull_request.id,
+            )
