@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     ForeignKey,
     Integer,
@@ -34,7 +35,7 @@ class PullRequest(Base):
     )
 
     github_pr_id: Mapped[int] = mapped_column(
-        Integer,
+        BigInteger,
         unique=True,
         index=True,
         nullable=False,

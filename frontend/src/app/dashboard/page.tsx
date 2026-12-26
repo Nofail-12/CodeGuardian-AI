@@ -18,6 +18,17 @@ interface Repository {
   is_private: boolean;
 }
 
+interface PullRequest {
+  id: string;
+  github_pr_id: number;
+  pr_number: number;
+  title: string;
+  state: string;
+  head_sha: string;
+  base_sha: string;
+  repository_id: string;
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
 export default function DashboardPage() {
@@ -27,6 +38,9 @@ export default function DashboardPage() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [repositoriesLoading, setRepositoriesLoading] = useState(false);
   const [repositoryError, setRepositoryError] = useState("");
+  const [pullRequests, setPullRequests] = useState<PullRequest[]>([]);
+  const [pullRequestsLoading, setPullRequestsLoading] = useState(false);
+  const [pullRequestError, setPullRequestError] = useState("");
 
   async function loadRepositories() {
   setRepositoriesLoading(true);
@@ -53,6 +67,74 @@ export default function DashboardPage() {
     );
   } finally {
     setRepositoriesLoading(false);
+  }
+}
+
+async function loadPullRequests() {
+  setPullRequestsLoading(true);
+  setPullRequestError("");
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/pull-requests`, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      throw new Error("Unable to load pull requests.");
+    }
+
+    const data: {
+      total: number;
+      pull_requests: PullRequest[];
+    } = await response.json();
+
+    setPullRequests(data.pull_requests);
+  } catch {
+    setPullRequestError(
+      "Unable to load pull requests. Please try again.",
+    );
+  } finally {
+    setPullRequestsLoading(false);
+  }
+}
+
+    async function handleSyncPullRequests() {
+  setPullRequestsLoading(true);
+  setPullRequestError("");
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/pull-requests/sync`,
+      {
+        method: "POST",
+        credentials: "include",
+      },
+    );
+
+    if (!response.ok) {
+      const data = await response.json();
+
+      throw new Error(
+        data.detail || "Unable to synchronize pull requests.",
+      );
+    }
+
+    const data: {
+      total: number;
+      pull_requests: PullRequest[];
+    } = await response.json();
+
+    setPullRequests(data.pull_requests);
+  } catch (error) {
+    setPullRequestError(
+      error instanceof Error
+        ? error.message
+        : "Pull request synchronization failed.",
+    );
+  } finally {
+    setPullRequestsLoading(false);
   }
 }
 
@@ -113,6 +195,7 @@ export default function DashboardPage() {
         const data: User = await response.json();
         setUser(data);
         await loadRepositories();
+        await loadPullRequests();
       } catch {
         setError("Could not connect to CodeGuardian AI. Please try again.");
       } finally {
@@ -294,6 +377,90 @@ export default function DashboardPage() {
     </div>
   )}
 </div>
+            <div className="mt-8 rounded-2xl border border-white/10 bg-[#101827] p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div>
+              <p className="text-sm font-medium text-blue-400">
+                Code Review
+              </p>
+              <h2 className="mt-2 text-2xl font-semibold">
+                Pull Requests
+              </h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Synchronize and prepare your GitHub pull requests for AI analysis.
+              </p>
+            </div>
+
+            <button
+              onClick={handleSyncPullRequests}
+              disabled={pullRequestsLoading}
+              className="rounded-lg bg-blue-500 px-5 py-3 text-sm font-medium text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {pullRequestsLoading
+                ? "Please wait..."
+                : "Sync pull requests"}
+            </button>
+          </div>
+
+          {pullRequestError && (
+            <p className="mt-6 rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
+              {pullRequestError}
+            </p>
+          )}
+
+          {pullRequestsLoading ? (
+            <p className="mt-8 text-sm text-slate-400">
+              Loading pull requests...
+            </p>
+          ) : pullRequests.length === 0 ? (
+            <div className="mt-8 rounded-xl border border-dashed border-white/10 p-8 text-center">
+              <h3 className="text-lg font-medium text-slate-200">
+                No pull requests found
+              </h3>
+              <p className="mt-2 text-sm text-slate-500">
+                Synchronize your pull requests to see them here.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-8 space-y-3">
+              {pullRequests.map((pullRequest) => {
+                const repository = repositories.find(
+                  (item) => item.id === pullRequest.repository_id,
+                );
+
+                const statusClasses =
+                  pullRequest.state === "open"
+                    ? "bg-emerald-500/10 text-emerald-400"
+                    : pullRequest.state === "merged"
+                      ? "bg-purple-500/10 text-purple-400"
+                      : "bg-slate-500/10 text-slate-400";
+
+                return (
+                  <div
+                    key={pullRequest.id}
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-white/[0.08] bg-white/[0.02] p-5 sm:flex-row sm:items-center"
+                  >
+                    <div>
+                      <h3 className="font-medium text-white">
+                        {pullRequest.title}
+                      </h3>
+                      <p className="mt-2 text-xs text-slate-500">
+                        {repository?.full_name || "GitHub repository"}{" "}
+                        · #{pullRequest.pr_number}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`w-fit rounded-full px-3 py-1 text-xs font-medium capitalize ${statusClasses}`}
+                    >
+                      {pullRequest.state}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </section>
     </main>
   );
