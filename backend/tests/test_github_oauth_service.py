@@ -356,6 +356,120 @@ async def test_get_repository_pull_requests_rejects_invalid_response():
 
 
 @pytest.mark.anyio
+async def test_get_pull_request():
+    expected_head_sha = "a" * 40
+    expected_base_sha = "b" * 40
+
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "number": 12,
+        "head": {"sha": expected_head_sha},
+        "base": {"sha": expected_base_sha},
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_get = AsyncMock(return_value=mock_response)
+        mock_client.return_value.__aenter__.return_value.get = mock_get
+
+        result = await GitHubOAuthService.get_pull_request(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=12,
+        )
+
+    assert result == {
+        "head_sha": expected_head_sha,
+        "base_sha": expected_base_sha,
+    }
+
+    called_url = mock_get.await_args.args[0]
+
+    assert called_url == (
+        "https://api.github.com/repos/test-user/test-repo/pulls/12"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "pull_number",
+    [0, -1, True, "12"],
+)
+async def test_get_pull_request_rejects_invalid_pull_number(
+    pull_number,
+):
+    with pytest.raises(
+        ValueError,
+        match="Pull request number must be positive.",
+    ):
+        await GitHubOAuthService.get_pull_request(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=pull_number,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("owner", "repo"),
+    [
+        ("", "test-repo"),
+        ("test-user", ""),
+        (" ", "test-repo"),
+        ("test-user", " "),
+    ],
+)
+async def test_get_pull_request_rejects_missing_repository_details(
+    owner,
+    repo,
+):
+    with pytest.raises(ValueError):
+        await GitHubOAuthService.get_pull_request(
+            access_token="test_token",
+            owner=owner,
+            repo=repo,
+            pull_number=12,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "response_data",
+    [
+        {"message": "Not Found"},
+        {"head": None, "base": {"sha": "b" * 40}},
+        {"head": {"sha": "invalid"}, "base": {"sha": "b" * 40}},
+        {"head": {"sha": "a" * 40}, "base": {"sha": "invalid"}},
+    ],
+)
+async def test_get_pull_request_rejects_invalid_response(
+    response_data,
+):
+    mock_response = MagicMock()
+    mock_response.json.return_value = response_data
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(ValueError):
+            await GitHubOAuthService.get_pull_request(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                pull_number=12,
+            )
+
+
+@pytest.mark.anyio
 async def test_get_pull_request_files():
     files = [
         {

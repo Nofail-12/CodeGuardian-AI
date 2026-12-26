@@ -59,12 +59,39 @@ class PullRequestDiffService:
             connection.encrypted_access_token
         )
 
+        # Fetch the current PR revision before retrieving its files.
+        initial_metadata = await GitHubOAuthService.get_pull_request(
+            access_token=github_token,
+            owner=owner,
+            repo=repo_name,
+            pull_number=pull_request.pr_number,
+        )
+
+        initial_head_sha = initial_metadata["head_sha"]
+
         github_files = await GitHubOAuthService.get_pull_request_files(
             access_token=github_token,
             owner=owner,
             repo=repo_name,
             pull_number=pull_request.pr_number,
         )
+
+        # Verify that the PR did not change while retrieving its files.
+        final_metadata = await GitHubOAuthService.get_pull_request(
+            access_token=github_token,
+            owner=owner,
+            repo=repo_name,
+            pull_number=pull_request.pr_number,
+        )
+
+        if (
+            final_metadata["head_sha"] != initial_head_sha
+            or final_metadata["base_sha"] != initial_metadata["base_sha"]
+        ):
+            raise ValueError(
+                "Pull request changed during diff retrieval. "
+                "Please retry the review."
+            )
 
         changed_files = []
 
@@ -118,8 +145,8 @@ class PullRequestDiffService:
             "pr_number": pull_request.pr_number,
             "title": pull_request.title,
             "repository": repository.full_name,
-            "head_sha": pull_request.head_sha,
-            "base_sha": pull_request.base_sha,
+            "head_sha": initial_metadata["head_sha"],
+            "base_sha": initial_metadata["base_sha"],
             "total_files": len(changed_files),
             "total_additions": sum(
                 file["additions"] for file in changed_files

@@ -27,6 +27,10 @@ class GitHubOAuthService:
         "https://api.github.com/repos/{owner}/{repo}/pulls"
     )
 
+    PULL_REQUEST_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}"
+    )
+
     PULL_REQUEST_FILES_URL = (
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/files"
     )
@@ -498,6 +502,86 @@ class GitHubOAuthService:
 
                 page += 1
         return pull_requests
+
+
+    @staticmethod
+    async def get_pull_request(
+        access_token: str,
+        owner: str,
+        repo: str,
+        pull_number: int,
+    ) -> dict:
+        """
+        Retrieve live metadata for a GitHub pull request.
+        """
+
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not isinstance(repo, str) or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(pull_number, int)
+            or isinstance(pull_number, bool)
+            or pull_number <= 0
+        ):
+            raise ValueError("Pull request number must be positive.")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.PULL_REQUEST_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            pull_number=pull_number,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                url,
+                headers=headers,
+            )
+
+            response.raise_for_status()
+            data = response.json()
+
+        if not isinstance(data, dict):
+            raise ValueError(
+                "GitHub returned an invalid pull request response."
+            )
+
+        head = data.get("head")
+        base = data.get("base")
+
+        if not isinstance(head, dict) or not isinstance(base, dict):
+            raise ValueError(
+                "GitHub returned invalid pull request revision metadata."
+            )
+
+        head_sha = head.get("sha")
+        base_sha = base.get("sha")
+
+        sha_pattern = r"[0-9a-fA-F]{40}"
+
+        if (
+            not isinstance(head_sha, str)
+            or not re.fullmatch(sha_pattern, head_sha)
+            or not isinstance(base_sha, str)
+            or not re.fullmatch(sha_pattern, base_sha)
+        ):
+            raise ValueError(
+                "GitHub returned invalid pull request revision SHAs."
+            )
+
+        return {
+            "head_sha": head_sha,
+            "base_sha": base_sha,
+        }
+
     @staticmethod
     async def get_pull_request_files(
         access_token: str,

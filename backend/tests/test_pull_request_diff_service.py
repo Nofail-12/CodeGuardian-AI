@@ -98,11 +98,21 @@ async def test_get_pull_request_diff_success(
         },
     ]
 
+    live_metadata = {
+        "head_sha": "a" * 40,
+        "base_sha": "b" * 40,
+    }
+
     with (
         patch(
             "app.services.pull_request_diff_service.decrypt_github_token",
             return_value="github_test_token",
         ),
+        patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request",
+            new_callable=AsyncMock,
+            side_effect=[live_metadata, live_metadata],
+        ) as mock_metadata,
         patch(
             "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request_files",
             new_callable=AsyncMock,
@@ -127,6 +137,10 @@ async def test_get_pull_request_diff_success(
 
     assert result["files"][0]["filename"] == "app/auth.py"
     assert result["files"][0]["patch"] == "@@ -1,3 +1,10 @@"
+    assert result["head_sha"] == "a" * 40
+    assert result["base_sha"] == "b" * 40
+
+    assert mock_metadata.await_count == 2
 
     mock_github.assert_awaited_once_with(
         access_token="github_test_token",
@@ -214,6 +228,20 @@ async def test_get_pull_request_diff_handles_missing_patch(
             return_value="github_test_token",
         ),
         patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request",
+            new_callable=AsyncMock,
+            side_effect=[
+                {
+                    "head_sha": "a" * 40,
+                    "base_sha": "b" * 40,
+                },
+                {
+                    "head_sha": "a" * 40,
+                    "base_sha": "b" * 40,
+                },
+            ],
+        ),
+        patch(
             "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request_files",
             new_callable=AsyncMock,
             return_value=github_files,
@@ -254,6 +282,20 @@ async def test_get_pull_request_diff_rejects_invalid_file_data(
             return_value="github_test_token",
         ),
         patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request",
+            new_callable=AsyncMock,
+            side_effect=[
+                {
+                    "head_sha": "a" * 40,
+                    "base_sha": "b" * 40,
+                },
+                {
+                    "head_sha": "a" * 40,
+                    "base_sha": "b" * 40,
+                },
+            ],
+        ),
+        patch(
             "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request_files",
             new_callable=AsyncMock,
             return_value=github_files,
@@ -269,3 +311,113 @@ async def test_get_pull_request_diff_rejects_invalid_file_data(
                 user_id=user.id,
                 pull_request_id=pull_request.id,
             )
+
+@pytest.mark.anyio
+async def test_get_pull_request_diff_rejects_changed_head_sha(
+    db,
+    setup_pull_request,
+):
+    user, connection, repository, pull_request = setup_pull_request
+
+    initial_metadata = {
+        "head_sha": "a" * 40,
+        "base_sha": "b" * 40,
+    }
+
+    changed_metadata = {
+        "head_sha": "c" * 40,
+        "base_sha": "b" * 40,
+    }
+
+    github_files = [
+        {
+            "filename": "app/auth.py",
+            "status": "modified",
+            "additions": 1,
+            "deletions": 0,
+            "changes": 1,
+            "patch": "@@ -1,1 +1,2 @@",
+        }
+    ]
+
+    with (
+        patch(
+            "app.services.pull_request_diff_service.decrypt_github_token",
+            return_value="github_test_token",
+        ),
+        patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request",
+            new_callable=AsyncMock,
+            side_effect=[
+                initial_metadata,
+                changed_metadata,
+            ],
+        ) as mock_metadata,
+        patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request_files",
+            new_callable=AsyncMock,
+            return_value=github_files,
+        ) as mock_github,
+    ):
+        with pytest.raises(
+            ValueError,
+            match="Pull request changed during diff retrieval",
+        ):
+            await PullRequestDiffService(
+                db
+            ).get_pull_request_diff(
+                user_id=user.id,
+                pull_request_id=pull_request.id,
+            )
+
+    assert mock_metadata.await_count == 2
+    mock_github.assert_awaited_once()
+
+@pytest.mark.anyio
+async def test_get_pull_request_diff_rejects_changed_base_sha(
+    db,
+    setup_pull_request,
+):
+    user, connection, repository, pull_request = setup_pull_request
+
+    initial_metadata = {
+        "head_sha": "a" * 40,
+        "base_sha": "b" * 40,
+    }
+
+    changed_metadata = {
+        "head_sha": "a" * 40,
+        "base_sha": "c" * 40,
+    }
+
+    with (
+        patch(
+            "app.services.pull_request_diff_service.decrypt_github_token",
+            return_value="github_test_token",
+        ),
+        patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request",
+            new_callable=AsyncMock,
+            side_effect=[
+                initial_metadata,
+                changed_metadata,
+            ],
+        ),
+        patch(
+            "app.services.pull_request_diff_service.GitHubOAuthService.get_pull_request_files",
+            new_callable=AsyncMock,
+            return_value=[],
+        ) as mock_github,
+    ):
+        with pytest.raises(
+            ValueError,
+            match="Pull request changed during diff retrieval",
+        ):
+            await PullRequestDiffService(
+                db
+            ).get_pull_request_diff(
+                user_id=user.id,
+                pull_request_id=pull_request.id,
+            )
+
+    mock_github.assert_awaited_once()
