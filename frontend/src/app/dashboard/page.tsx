@@ -65,6 +65,7 @@ export default function DashboardPage() {
   const [pullRequestsLoading, setPullRequestsLoading] = useState(false);
   const [pullRequestError, setPullRequestError] = useState("");
   const [reviews, setReviews] = useState<Record<string, CodeReview>>({});
+  const [reviewHistoryLoading, setReviewHistoryLoading] = useState(false);
   const [reviewLoading, setReviewLoading] = useState<string | null>(null);
   const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({});
 
@@ -123,6 +124,38 @@ async function loadPullRequests() {
     );
   } finally {
     setPullRequestsLoading(false);
+  }
+}
+
+    async function loadReviewHistory() {
+  setReviewHistoryLoading(true);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/reviews?limit=50`, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      throw new Error("Unable to load review history.");
+    }
+
+    const data: CodeReview[] = await response.json();
+
+    const latestReviews: Record<string, CodeReview> = {};
+
+    for (const review of data) {
+      if (!latestReviews[review.pull_request_id]) {
+        latestReviews[review.pull_request_id] = review;
+      }
+    }
+
+    setReviews(latestReviews);
+  } catch (error) {
+    console.error("Review history loading failed:", error);
+  } finally {
+    setReviewHistoryLoading(false);
   }
 }
 
@@ -266,6 +299,7 @@ async function loadPullRequests() {
         setUser(data);
         await loadRepositories();
         await loadPullRequests();
+        await loadReviewHistory();
       } catch {
         setError("Could not connect to CodeGuardian AI. Please try again.");
       } finally {
@@ -478,7 +512,7 @@ async function loadPullRequests() {
             </p>
           )}
 
-          {pullRequestsLoading ? (
+          {pullRequestsLoading || reviewHistoryLoading ? (
             <p className="mt-8 text-sm text-slate-400">
               Loading pull requests...
             </p>
