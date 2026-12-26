@@ -35,6 +35,10 @@ class GitHubOAuthService:
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
     )
 
+    COMMIT_STATUSES_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/statuses/{sha}"
+    )
+
     ISSUE_COMMENTS_URL = (
         "https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
     )
@@ -818,8 +822,115 @@ class GitHubOAuthService:
             "html_url": html_url,
         }
 
+    @staticmethod
+    async def create_commit_status(
+        access_token: str,
+        owner: str,
+        repo: str,
+        sha: str,
+        state: str,
+        description: str,
+        context: str = "codeguardian/ai-review",
+        target_url: str | None = None,
+    ) -> dict:
+        """Publish a commit status to GitHub."""
 
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("Repository owner is required.")
 
+        if not isinstance(repo, str) or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(sha, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{40}", sha)
+        ):
+            raise ValueError("Invalid commit SHA.")
+
+        if state not in {"error", "failure", "pending", "success"}:
+            raise ValueError("Invalid commit status state.")
+
+        if (
+            not isinstance(description, str)
+            or not description.strip()
+            or len(description) > 140
+        ):
+            raise ValueError("Invalid commit status description.")
+
+        if (
+            not isinstance(context, str)
+            or not context.strip()
+            or len(context) > 100
+        ):
+            raise ValueError("Invalid commit status context.")
+
+        if target_url is not None:
+            if (
+                not isinstance(target_url, str)
+                or not target_url.startswith("https://")
+            ):
+                raise ValueError("Target URL must use HTTPS.")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.COMMIT_STATUSES_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            sha=sha,
+        )
+
+        payload = {
+            "state": state,
+            "description": description.strip(),
+            "context": context.strip(),
+        }
+
+        if target_url is not None:
+            payload["target_url"] = target_url
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json=payload,
+            )
+
+            response.raise_for_status()
+            data = response.json()
+
+        if not isinstance(data, dict):
+            raise ValueError(
+                "GitHub returned an invalid commit status response."
+            )
+
+        status_id = data.get("id")
+        returned_state = data.get("state")
+        returned_context = data.get("context")
+        returned_url = data.get("url")
+
+        if (
+            not isinstance(status_id, int)
+            or isinstance(status_id, bool)
+            or status_id <= 0
+            or returned_state != state
+            or returned_context != context.strip()
+            or not isinstance(returned_url, str)
+            or not returned_url.startswith("https://api.github.com/")
+        ):
+            raise ValueError(
+                "GitHub returned invalid commit status metadata."
+            )
+
+        return {
+            "id": status_id,
+            "state": returned_state,
+            "context": returned_context,
+            "url": returned_url,
+        }
 
     @staticmethod
     async def get_pull_request_files(

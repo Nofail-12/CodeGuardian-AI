@@ -1447,3 +1447,101 @@ async def test_update_pull_request_comment_rejects_mismatched_response_id():
                 comment_id=12345,
                 body="Updated report",
             )
+
+
+@pytest.mark.anyio
+async def test_create_commit_status_successfully_publishes_status():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": 12345,
+        "state": "success",
+        "context": "codeguardian/ai-review",
+        "url": "https://api.github.com/repos/test-user/test-repo/statuses/12345",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value.__aenter__.return_value
+        mock_instance.post = AsyncMock(return_value=mock_response)
+
+        result = await GitHubOAuthService.create_commit_status(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            sha="a" * 40,
+            state="success",
+            description="AI review completed successfully",
+        )
+
+    assert result["id"] == 12345
+    assert result["state"] == "success"
+    assert result["context"] == "codeguardian/ai-review"
+
+    args, kwargs = mock_instance.post.call_args
+
+    assert args[0] == (
+        "https://api.github.com/repos/test-user/test-repo/statuses/"
+        + ("a" * 40)
+    )
+    assert kwargs["json"] == {
+        "state": "success",
+        "description": "AI review completed successfully",
+        "context": "codeguardian/ai-review",
+    }
+    assert kwargs["headers"]["Authorization"] == "Bearer test_token"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "kwargs, expected_error",
+    [
+        ({"owner": "", "repo": "test-repo", "sha": "a" * 40, "state": "success", "description": "Review completed"}, "Repository owner is required."),
+        ({"owner": "test-user", "repo": "", "sha": "a" * 40, "state": "success", "description": "Review completed"}, "Repository name is required."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "invalid", "state": "success", "description": "Review completed"}, "Invalid commit SHA."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "a" * 40, "state": "invalid", "description": "Review completed"}, "Invalid commit status state."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "a" * 40, "state": "success", "description": " "}, "Invalid commit status description."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "a" * 40, "state": "success", "description": "x" * 141}, "Invalid commit status description."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "a" * 40, "state": "success", "description": "Review completed", "context": " "}, "Invalid commit status context."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "a" * 40, "state": "success", "description": "Review completed", "context": "x" * 101}, "Invalid commit status context."),
+        ({"owner": "test-user", "repo": "test-repo", "sha": "a" * 40, "state": "success", "description": "Review completed", "target_url": "http://example.com"}, "Target URL must use HTTPS."),
+    ],
+)
+async def test_create_commit_status_rejects_invalid_arguments(
+    kwargs,
+    expected_error,
+):
+    with pytest.raises(ValueError, match=expected_error):
+        await GitHubOAuthService.create_commit_status(
+            access_token="test_token",
+            **kwargs,
+        )
+
+
+@pytest.mark.anyio
+async def test_create_commit_status_rejects_invalid_response():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": "invalid",
+        "state": "success",
+        "context": "codeguardian/ai-review",
+        "url": "https://api.github.com/repos/test-user/test-repo/statuses/12345",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value.__aenter__.return_value
+        mock_instance.post = AsyncMock(return_value=mock_response)
+
+        with pytest.raises(ValueError, match="invalid commit status metadata"):
+            await GitHubOAuthService.create_commit_status(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                sha="a" * 40,
+                state="success",
+                description="Review completed",
+            )
