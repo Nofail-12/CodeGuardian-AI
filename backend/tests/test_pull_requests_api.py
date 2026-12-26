@@ -281,3 +281,113 @@ def test_get_pull_request_diff_handles_github_failure(
     assert response.json()["detail"] == (
         "Unable to retrieve pull request diff."
     )
+
+def test_get_pull_requests_requires_authentication(client):
+    response = client.get("/api/v1/pull-requests")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == (
+        "Invalid or missing authentication token."
+    )
+
+
+def test_get_pull_requests_success(authenticated_client):
+    client, user = authenticated_client
+
+    repository_id = uuid4()
+
+    pull_requests = [
+        SimpleNamespace(
+            id=uuid4(),
+            github_pr_id=950001,
+            pr_number=1,
+            title="Add authentication",
+            state="open",
+            head_sha="head_sha_1",
+            base_sha="base_sha_1",
+            repository_id=repository_id,
+        ),
+        SimpleNamespace(
+            id=uuid4(),
+            github_pr_id=950002,
+            pr_number=2,
+            title="Fix database issue",
+            state="merged",
+            head_sha="head_sha_2",
+            base_sha="base_sha_2",
+            repository_id=repository_id,
+        ),
+    ]
+
+    with patch(
+        "app.api.v1.endpoints.pull_requests.PullRequestSyncService"
+    ) as mock_service:
+        mock_service.return_value.get_user_pull_requests.return_value = (
+            pull_requests
+        )
+
+        response = client.get("/api/v1/pull-requests")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 2
+    assert len(data["pull_requests"]) == 2
+
+    assert data["pull_requests"][0]["title"] == (
+        "Add authentication"
+    )
+    assert data["pull_requests"][0]["state"] == "open"
+
+    assert data["pull_requests"][1]["title"] == (
+        "Fix database issue"
+    )
+    assert data["pull_requests"][1]["state"] == "merged"
+
+    mock_service.return_value.get_user_pull_requests.assert_called_once_with(
+        user.id
+    )
+
+
+def test_get_pull_requests_returns_empty_list(
+    authenticated_client,
+):
+    client, user = authenticated_client
+
+    with patch(
+        "app.api.v1.endpoints.pull_requests.PullRequestSyncService"
+    ) as mock_service:
+        mock_service.return_value.get_user_pull_requests.return_value = []
+
+        response = client.get("/api/v1/pull-requests")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total": 0,
+        "pull_requests": [],
+    }
+
+    mock_service.return_value.get_user_pull_requests.assert_called_once_with(
+        user.id
+    )
+
+
+def test_get_pull_requests_handles_missing_connection(
+    authenticated_client,
+):
+    client, _ = authenticated_client
+
+    with patch(
+        "app.api.v1.endpoints.pull_requests.PullRequestSyncService"
+    ) as mock_service:
+        mock_service.return_value.get_user_pull_requests.side_effect = (
+            ValueError("GitHub OAuth connection not found.")
+        )
+
+        response = client.get("/api/v1/pull-requests")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == (
+        "GitHub OAuth connection not found."
+    )

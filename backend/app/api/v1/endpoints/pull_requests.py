@@ -17,6 +17,40 @@ router = APIRouter(
     tags=["Pull Requests"],
 )
 
+@router.get("")
+def get_pull_requests(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return pull requests belonging to the authenticated user."""
+
+    try:
+        pull_requests = PullRequestSyncService(
+            db
+        ).get_user_pull_requests(current_user.id)
+
+        return {
+            "total": len(pull_requests),
+            "pull_requests": [
+                {
+                    "id": str(pull_request.id),
+                    "github_pr_id": pull_request.github_pr_id,
+                    "pr_number": pull_request.pr_number,
+                    "title": pull_request.title,
+                    "state": pull_request.state,
+                    "head_sha": pull_request.head_sha,
+                    "base_sha": pull_request.base_sha,
+                    "repository_id": str(pull_request.repository_id),
+                }
+                for pull_request in pull_requests
+            ],
+        }
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
 
 @router.post("/sync")
 async def sync_pull_requests(

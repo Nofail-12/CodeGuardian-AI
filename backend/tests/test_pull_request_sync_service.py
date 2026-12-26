@@ -261,3 +261,123 @@ async def test_sync_rolls_back_on_invalid_pull_request(
         .count()
         == 0
     )
+
+def test_get_user_pull_requests_returns_user_pull_requests(
+    db, setup_connection
+):
+    user, connection, repository = setup_connection
+
+    first_pr = PullRequest(
+        github_pr_id=950001,
+        pr_number=1,
+        title="Add authentication",
+        state="open",
+        head_sha="head_1",
+        base_sha="base_1",
+        repository_id=repository.id,
+    )
+
+    second_pr = PullRequest(
+        github_pr_id=950002,
+        pr_number=2,
+        title="Fix database issue",
+        state="merged",
+        head_sha="head_2",
+        base_sha="base_2",
+        repository_id=repository.id,
+    )
+
+    db.add_all([first_pr, second_pr])
+    db.flush()
+
+    result = PullRequestSyncService(
+        db
+    ).get_user_pull_requests(user.id)
+
+    assert len(result) == 2
+    assert {pr.title for pr in result} == {
+        "Add authentication",
+        "Fix database issue",
+    }
+    assert all(
+        pr.repository_id == repository.id
+        for pr in result
+    )
+
+
+def test_get_user_pull_requests_excludes_other_users(
+    db, setup_connection
+):
+    user, connection, repository = setup_connection
+
+    own_pr = PullRequest(
+        github_pr_id=950003,
+        pr_number=3,
+        title="My pull request",
+        state="open",
+        head_sha="head_3",
+        base_sha="base_3",
+        repository_id=repository.id,
+    )
+    db.add(own_pr)
+
+    other_user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"other_pr_user_{uuid4().hex[:8]}",
+    )
+    db.add(other_user)
+    db.flush()
+
+    other_connection = GitHubOAuthConnection(
+        user_id=other_user.id,
+        encrypted_access_token="another_encrypted_token",
+    )
+    db.add(other_connection)
+    db.flush()
+
+    other_repository = Repository(
+        github_repo_id=uuid4().int % 1_000_000_000 + 1,
+        full_name="another-user/another-repo",
+        default_branch="main",
+        is_private=False,
+        github_oauth_connection_id=other_connection.id,
+    )
+    db.add(other_repository)
+    db.flush()
+
+    other_pr = PullRequest(
+        github_pr_id=950004,
+        pr_number=4,
+        title="Another user's pull request",
+        state="open",
+        head_sha="head_4",
+        base_sha="base_4",
+        repository_id=other_repository.id,
+    )
+    db.add(other_pr)
+    db.flush()
+
+    result = PullRequestSyncService(
+        db
+    ).get_user_pull_requests(user.id)
+
+    assert len(result) == 1
+    assert result[0].id == own_pr.id
+    assert result[0].title == "My pull request"
+
+
+def test_get_user_pull_requests_rejects_missing_connection(db):
+    user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"no_pr_connection_{uuid4().hex[:8]}",
+    )
+    db.add(user)
+    db.flush()
+
+    with pytest.raises(
+        ValueError,
+        match="GitHub OAuth connection not found",
+    ):
+        PullRequestSyncService(
+            db
+        ).get_user_pull_requests(user.id)

@@ -21,6 +21,37 @@ class PullRequestSyncService:
         self.repository_repository = RepositoryRepository(db)
         self.pull_request_repository = PullRequestRepository(db)
 
+    def get_user_pull_requests(self, user_id: UUID) -> list:
+        """Return pull requests belonging to the user's repositories."""
+
+        connection = self.connection_repository.get_by_user_id(
+            user_id
+        )
+
+        if connection is None:
+            raise ValueError(
+                "GitHub OAuth connection not found."
+            )
+
+        repositories = (
+            self.repository_repository.get_by_oauth_connection_id(
+                connection.id
+            )
+        )
+
+        pull_requests = []
+
+        for repository in repositories:
+            repository_pull_requests = (
+                self.pull_request_repository.get_by_repository_id(
+                    repository.id
+                )
+            )
+
+            pull_requests.extend(repository_pull_requests)
+
+        return pull_requests
+
     async def sync_user_pull_requests(
         self,
         user_id: UUID,
