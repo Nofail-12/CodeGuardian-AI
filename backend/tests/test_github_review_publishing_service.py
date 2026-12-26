@@ -1416,3 +1416,138 @@ async def test_publish_review_stops_when_token_decryption_fails(
     service._reserve_publication.assert_not_called()
     service._claim_publication.assert_not_called()
     service.github_service.create_pull_request_review.assert_not_called()
+
+
+def test_mark_publication_submitted_propagates_database_commit_failure():
+    from sqlalchemy.exc import SQLAlchemyError
+
+    service = build_service()
+    publication = MagicMock()
+
+    github_response = {
+        "id": 123456,
+        "html_url": "https://github.com/example/repo/pull/12",
+        "state": "COMMENTED",
+    }
+
+    service.db.commit.side_effect = SQLAlchemyError(
+        "Database commit failed."
+    )
+
+    with pytest.raises(
+        SQLAlchemyError,
+        match="Database commit failed",
+    ):
+        service._mark_publication_submitted(
+            publication,
+            github_response,
+        )
+
+    service.publication_repository.update.assert_called_once()
+
+    update_kwargs = (
+        service.publication_repository.update.call_args.kwargs
+    )
+
+    assert update_kwargs["status"] == "submitted"
+    assert update_kwargs["github_review_id"] == 123456
+
+    service.db.commit.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_publish_review_does_not_retry_after_database_commit_failure(
+    monkeypatch,
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    service = build_service()
+
+    user_id = uuid4()
+    review_id = uuid4()
+    publication = SimpleNamespace(id=uuid4())
+
+    connection = SimpleNamespace(
+        encrypted_access_token="encrypted-token"
+    )
+    review = SimpleNamespace(
+        id=review_id,
+        reviewed_head_sha="a" * 40,
+    )
+
+    prepared = {
+        "owner": "example",
+        "repo": "repo",
+        "pull_number": 12,
+        "payload": {
+            "commit_id": "a" * 40,
+            "body": "Review completed successfully.",
+            "event": "COMMENT",
+            "comments": [],
+        },
+    }
+
+    github_response = {
+        "id": 123456,
+        "html_url": "https://github.com/example/repo/pull/12",
+        "state": "COMMENTED",
+    }
+
+    service._get_owned_completed_review = MagicMock(
+        return_value=(connection, review)
+    )
+    service._prepare_github_review = AsyncMock(
+        return_value=prepared
+    )
+    service._reserve_publication = MagicMock(
+        return_value=publication
+    )
+    service._claim_publication = MagicMock()
+
+    service.github_service.create_pull_request_review = AsyncMock(
+        return_value=github_response
+    )
+
+    monkeypatch.setattr(
+        "app.services.github_review_publishing_service.decrypt_github_token",
+        lambda token: "decrypted-token",
+    )
+
+    service.db.commit.side_effect = SQLAlchemyError(
+        "Database commit failed."
+    )
+
+    with pytest.raises(
+        SQLAlchemyError,
+        match="Database commit failed",
+    ):
+        await service.publish_review(
+            user_id=user_id,
+            review_id=review_id,
+        )
+
+    service.github_service.create_pull_request_review.assert_awaited_once()
+
+    service.publication_repository.update.assert_called_once()
+
+    update_kwargs = (
+        service.publication_repository.update.call_args.kwargs
+    )
+    assert update_kwargs["status"] == "submitted"
+    assert update_kwargs["github_review_id"] == 123456
+
+    service.db.commit.assert_called_once()
+
+
+def test_publishing_state_requires_manual_reconciliation():
+    service = build_service()
+
+    publication = SimpleNamespace(
+        status="publishing",
+    )
+
+    with pytest.raises(
+        GitHubReviewPublishingValidationError,
+        match="Manual reconciliation is required"
+    ):
+        service._validate_publication_state(publication)
