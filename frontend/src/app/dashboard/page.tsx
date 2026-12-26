@@ -10,12 +10,87 @@ interface User {
   avatar_url: string | null;
 }
 
+interface Repository {
+  id: string;
+  github_repo_id: number;
+  full_name: string;
+  default_branch: string;
+  is_private: boolean;
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
 export default function DashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositoriesLoading, setRepositoriesLoading] = useState(false);
+  const [repositoryError, setRepositoryError] = useState("");
+
+  async function loadRepositories() {
+  setRepositoriesLoading(true);
+  setRepositoryError("");
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/repositories`, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      throw new Error("Unable to load repositories.");
+    }
+
+    const data: { total: number; repositories: Repository[] } =
+      await response.json();
+
+    setRepositories(data.repositories);
+  } catch {
+    setRepositoryError(
+      "Unable to load repositories. Please try again.",
+    );
+  } finally {
+    setRepositoriesLoading(false);
+  }
+}
+
+    async function handleSyncRepositories() {
+  setRepositoriesLoading(true);
+  setRepositoryError("");
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/repositories/sync`,
+      {
+        method: "POST",
+        credentials: "include",
+      },
+    );
+
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(
+        data.detail || "Unable to synchronize repositories.",
+      );
+    }
+
+    const data: { total: number; repositories: Repository[] } =
+      await response.json();
+
+    setRepositories(data.repositories);
+  } catch (error) {
+    setRepositoryError(
+      error instanceof Error
+        ? error.message
+        : "Repository synchronization failed.",
+    );
+  } finally {
+    setRepositoriesLoading(false);
+  }
+}
+
 
   useEffect(() => {
     async function loadUser() {
@@ -37,6 +112,7 @@ export default function DashboardPage() {
 
         const data: User = await response.json();
         setUser(data);
+        await loadRepositories();
       } catch {
         setError("Could not connect to CodeGuardian AI. Please try again.");
       } finally {
@@ -146,6 +222,78 @@ export default function DashboardPage() {
             and inspect execution reports.
           </p>
         </div>
+        <div className="mt-8 rounded-2xl border border-white/10 bg-[#101827] p-8">
+  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div>
+      <p className="text-sm font-medium text-blue-400">
+        GitHub Integration
+      </p>
+      <h2 className="mt-2 text-2xl font-semibold">
+        Your repositories
+      </h2>
+      <p className="mt-2 text-sm text-slate-400">
+        Synchronize and manage your connected GitHub repositories.
+      </p>
+    </div>
+
+    <button
+      onClick={handleSyncRepositories}
+      disabled={repositoriesLoading}
+      className="rounded-lg bg-blue-500 px-5 py-3 text-sm font-medium text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {repositoriesLoading ? "Please wait..." : "Sync repositories"}
+    </button>
+  </div>
+
+  {repositoryError && (
+    <p className="mt-6 rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">
+      {repositoryError}
+    </p>
+  )}
+
+  {repositoriesLoading ? (
+    <p className="mt-8 text-sm text-slate-400">
+      Loading repositories...
+    </p>
+  ) : repositories.length === 0 ? (
+    <div className="mt-8 rounded-xl border border-dashed border-white/10 p-8 text-center">
+      <h3 className="text-lg font-medium text-slate-200">
+        No repositories found
+      </h3>
+      <p className="mt-2 text-sm text-slate-500">
+        Click Sync repositories to import your GitHub repositories.
+      </p>
+    </div>
+  ) : (
+    <div className="mt-8 space-y-3">
+      {repositories.map((repository) => (
+        <div
+          key={repository.id}
+          className="flex flex-col justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-5 sm:flex-row sm:items-center"
+        >
+          <div>
+            <h3 className="font-medium text-white">
+              {repository.full_name}
+            </h3>
+            <p className="mt-2 text-xs text-slate-500">
+              Default branch: {repository.default_branch}
+            </p>
+          </div>
+
+          <span
+            className={`w-fit rounded-full px-3 py-1 text-xs font-medium ${
+              repository.is_private
+                ? "bg-amber-500/10 text-amber-400"
+                : "bg-emerald-500/10 text-emerald-400"
+            }`}
+          >
+            {repository.is_private ? "Private" : "Public"}
+          </span>
+        </div>
+      ))}
+    </div>
+  )}
+</div>
       </section>
     </main>
   );
