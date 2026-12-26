@@ -11,6 +11,9 @@ from app.models.github_review_publication import GitHubReviewPublication
 from app.models.github_test_report_publication import (
     GitHubTestReportPublication,
 )
+from app.models.github_commit_status_publication import (
+    GitHubCommitStatusPublication,
+)
 
 __all__ = [
     "User",
@@ -24,4 +27,5 @@ __all__ = [
     "GitHubOAuthConnection",
     "GitHubReviewPublication",
     "GitHubTestReportPublication",
+    "GitHubCommitStatusPublication",
 ]

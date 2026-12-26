@@ -23,6 +23,9 @@ from app.models import (
 from app.models.github_test_report_publication import (
     GitHubTestReportPublication,
 )
+from app.models.github_commit_status_publication import (
+    GitHubCommitStatusPublication,
+)
 
 
 config = context.config
