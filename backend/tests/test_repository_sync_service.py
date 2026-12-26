@@ -183,3 +183,68 @@ async def test_sync_rolls_back_on_github_api_failure(db, setup_connection):
         .count()
         == 0
     )
+
+def test_get_user_repositories_returns_only_user_repositories(
+    db, setup_connection
+):
+    user, connection = setup_connection
+
+    # Create a repository belonging to the authenticated user.
+    user_repository = Repository(
+        github_repo_id=uuid4().int % 1_000_000_000 + 1,
+        full_name="test-user/my-repo",
+        default_branch="main",
+        is_private=False,
+        github_oauth_connection_id=connection.id,
+    )
+    db.add(user_repository)
+
+    # Create another user and their separate GitHub connection.
+    other_user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"other_user_{uuid4().hex[:8]}",
+    )
+    db.add(other_user)
+    db.flush()
+
+    other_connection = GitHubOAuthConnection(
+        user_id=other_user.id,
+        encrypted_access_token="another_encrypted_token",
+    )
+    db.add(other_connection)
+    db.flush()
+
+    other_repository = Repository(
+        github_repo_id=uuid4().int % 1_000_000_000 + 1,
+        full_name="another-user/secret-repo",
+        default_branch="main",
+        is_private=True,
+        github_oauth_connection_id=other_connection.id,
+    )
+    db.add(other_repository)
+    db.flush()
+
+    result = RepositorySyncService(db).get_user_repositories(
+        user.id
+    )
+
+    assert len(result) == 1
+    assert result[0].id == user_repository.id
+    assert result[0].full_name == "test-user/my-repo"
+
+
+def test_get_user_repositories_rejects_missing_connection(db):
+    user = User(
+        github_user_id=uuid4().int % 1_000_000_000 + 1,
+        github_username=f"no_connection_{uuid4().hex[:8]}",
+    )
+    db.add(user)
+    db.flush()
+
+    with pytest.raises(
+        ValueError,
+        match="GitHub OAuth connection not found",
+    ):
+        RepositorySyncService(db).get_user_repositories(
+            user.id
+        )

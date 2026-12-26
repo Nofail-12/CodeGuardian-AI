@@ -154,3 +154,97 @@ def test_sync_handles_github_api_failure(
     assert response.json()["detail"] == (
         "Unable to synchronize GitHub repositories."
     )
+
+def test_get_repositories_requires_authentication(client):
+    response = client.get("/api/v1/repositories")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == (
+        "Invalid or missing authentication token."
+    )
+
+
+def test_get_repositories_successfully_returns_user_repositories(
+    authenticated_client,
+):
+    client, user = authenticated_client
+
+    repositories = [
+        SimpleNamespace(
+            id=uuid4(),
+            github_repo_id=123456,
+            full_name="test-user/public-repo",
+            default_branch="main",
+            is_private=False,
+        ),
+        SimpleNamespace(
+            id=uuid4(),
+            github_repo_id=123457,
+            full_name="test-user/private-repo",
+            default_branch="develop",
+            is_private=True,
+        ),
+    ]
+
+    with patch(
+        "app.api.v1.endpoints.repositories.RepositorySyncService"
+    ) as mock_service:
+        mock_service.return_value.get_user_repositories.return_value = (
+            repositories
+        )
+
+        response = client.get("/api/v1/repositories")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 2
+    assert len(data["repositories"]) == 2
+    assert data["repositories"][0]["full_name"] == (
+        "test-user/public-repo"
+    )
+    assert data["repositories"][1]["is_private"] is True
+
+    mock_service.return_value.get_user_repositories.assert_called_once_with(
+        user.id
+    )
+
+
+def test_get_repositories_returns_empty_list(
+    authenticated_client,
+):
+    client, _ = authenticated_client
+
+    with patch(
+        "app.api.v1.endpoints.repositories.RepositorySyncService"
+    ) as mock_service:
+        mock_service.return_value.get_user_repositories.return_value = []
+
+        response = client.get("/api/v1/repositories")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total": 0,
+        "repositories": [],
+    }
+
+
+def test_get_repositories_handles_missing_github_connection(
+    authenticated_client,
+):
+    client, _ = authenticated_client
+
+    with patch(
+        "app.api.v1.endpoints.repositories.RepositorySyncService"
+    ) as mock_service:
+        mock_service.return_value.get_user_repositories.side_effect = (
+            ValueError("GitHub OAuth connection not found.")
+        )
+
+        response = client.get("/api/v1/repositories")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == (
+        "GitHub OAuth connection not found."
+    )

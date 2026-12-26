@@ -19,6 +19,22 @@ class RepositorySyncService:
         self.connection_repository = GitHubOAuthConnectionRepository(db)
         self.repository_repository = RepositoryRepository(db)
 
+    def get_user_repositories(self, user_id: UUID) -> list:
+        """Return repositories belonging to the user's GitHub connection."""
+
+        connection = self.connection_repository.get_by_user_id(
+            user_id
+        )
+
+        if connection is None:
+            raise ValueError(
+                "GitHub OAuth connection not found."
+            )
+
+        return self.repository_repository.get_by_oauth_connection_id(
+            connection.id
+        )
+
     async def sync_user_repositories(self, user_id: UUID) -> list:
         """Fetch and synchronize repositories for a connected user."""
 
