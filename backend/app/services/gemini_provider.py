@@ -35,6 +35,85 @@ class GeminiRequestError(GeminiProviderError):
 class GeminiResponseError(GeminiProviderError):
     """Gemini returned an empty or invalid response."""
 
+def _review_response_schema() -> types.Schema:
+    """Build a Gemini-compatible schema for AI code reviews."""
+
+    finding_schema = types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "category": types.Schema(
+                type=types.Type.STRING,
+                enum=[
+                    "bug",
+                    "security",
+                    "performance",
+                    "code_quality",
+                ],
+            ),
+            "severity": types.Schema(
+                type=types.Type.STRING,
+                enum=[
+                    "critical",
+                    "high",
+                    "medium",
+                    "low",
+                ],
+            ),
+            "title": types.Schema(type=types.Type.STRING),
+            "description": types.Schema(type=types.Type.STRING),
+            "file_path": types.Schema(type=types.Type.STRING),
+            "start_line": types.Schema(type=types.Type.INTEGER),
+            "end_line": types.Schema(
+                type=types.Type.INTEGER,
+                nullable=True,
+            ),
+        },
+        required=[
+            "category",
+            "severity",
+            "title",
+            "description",
+            "file_path",
+            "start_line",
+        ],
+    )
+
+    return types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "summary": types.Schema(type=types.Type.STRING),
+            "findings": types.Schema(
+                type=types.Type.ARRAY,
+                items=finding_schema,
+            ),
+        },
+        required=["summary", "findings"],
+    )
+
+
+def _test_generation_response_schema() -> types.Schema:
+    """Build a Gemini-compatible schema for generated pytest files."""
+
+    test_schema = types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "file_path": types.Schema(type=types.Type.STRING),
+            "test_code": types.Schema(type=types.Type.STRING),
+        },
+        required=["file_path", "test_code"],
+    )
+
+    return types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "summary": types.Schema(type=types.Type.STRING),
+            "tests": types.Schema(
+                type=types.Type.ARRAY,
+                items=test_schema,
+            ),
+        },
+        required=["summary", "tests"],
+    )
 
 class GeminiProvider:
     """Handles communication with the Google Gemini API."""
@@ -66,7 +145,7 @@ class GeminiProvider:
                 config=types.GenerateContentConfig(
                     system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
-                    response_schema=AIReviewResponse,
+                    response_schema=_review_response_schema(),
                     temperature=0.1,
                 ),
             )
@@ -129,7 +208,7 @@ class GeminiProvider:
                 config=types.GenerateContentConfig(
                     system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
-                    response_schema=AITestGenerationResponse,
+                    response_schema=_test_generation_response_schema(),
                     temperature=0.2,
                 ),
             )

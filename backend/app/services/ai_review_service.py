@@ -156,7 +156,14 @@ class AIReviewService:
             )
 
             # 6. Request the AI review.
-            ai_response = await provider.generate_review(prompt)
+            try:
+                ai_response = await provider.generate_review(prompt)
+            except Exception:
+                logger.exception(
+                    "Gemini review generation failed for pull request %s",
+                    pull_request_id,
+                )
+                raise
 
             # 7. Verify findings against original GitHub patches.
             validated_response = AIFindingValidator.validate(

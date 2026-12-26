@@ -5,6 +5,7 @@ from app.schemas.ai_test_generation import AITestGenerationResponse
 
 from app.services.ai_test_generation_prompt import TestGenerationPrompt
 
+from google.genai import types
 import httpx2
 import pytest
 from google.genai import errors
@@ -19,6 +20,8 @@ from app.services.gemini_provider import (
     GeminiRequestError,
     GeminiResponseError,
     GeminiUnavailableError,
+    _review_response_schema,
+    _test_generation_response_schema,
 )
 
 def create_review_prompt():
@@ -268,11 +271,24 @@ async def test_generate_tests_returns_validated_response():
         == "You are CodeGuardian AI. Generate safe pytest tests."
     )
 
-    assert (
-        call_kwargs["config"].response_schema
-        is AITestGenerationResponse
-    )
+    schema = call_kwargs["config"].response_schema
 
+    assert isinstance(schema, types.Schema)
+    assert schema.type == types.Type.OBJECT
+
+    assert schema.required == ["summary", "tests"]
+
+    assert schema.properties["summary"].type == types.Type.STRING
+
+    tests_schema = schema.properties["tests"]
+    assert tests_schema.type == types.Type.ARRAY
+
+    test_item_schema = tests_schema.items
+    assert test_item_schema.type == types.Type.OBJECT
+    assert test_item_schema.required == ["file_path", "test_code"]
+
+    assert test_item_schema.properties["file_path"].type == types.Type.STRING
+    assert test_item_schema.properties["test_code"].type == types.Type.STRING
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("status_code", [401, 403])
@@ -394,3 +410,59 @@ async def test_generate_tests_unexpected_api_error():
         await provider.generate_tests(
             create_test_generation_prompt()
         )
+
+def test_review_response_schema_is_gemini_compatible():
+    schema = _review_response_schema()
+
+    assert isinstance(schema, types.Schema)
+    assert schema.type == types.Type.OBJECT
+    assert schema.required == ["summary", "findings"]
+
+    findings = schema.properties["findings"]
+    assert findings.type == types.Type.ARRAY
+
+    finding = findings.items
+    assert finding.type == types.Type.OBJECT
+
+    assert finding.required == [
+        "category",
+        "severity",
+        "title",
+        "description",
+        "file_path",
+        "start_line",
+    ]
+
+    assert finding.properties["category"].enum == [
+        "bug",
+        "security",
+        "performance",
+        "code_quality",
+    ]
+
+    assert finding.properties["severity"].enum == [
+        "critical",
+        "high",
+        "medium",
+        "low",
+    ]
+
+    assert finding.properties["end_line"].nullable is True
+
+
+def test_test_generation_response_schema_is_gemini_compatible():
+    schema = _test_generation_response_schema()
+
+    assert isinstance(schema, types.Schema)
+    assert schema.type == types.Type.OBJECT
+    assert schema.required == ["summary", "tests"]
+
+    tests = schema.properties["tests"]
+    assert tests.type == types.Type.ARRAY
+
+    test_item = tests.items
+    assert test_item.type == types.Type.OBJECT
+    assert test_item.required == ["file_path", "test_code"]
+
+    assert test_item.properties["file_path"].type == types.Type.STRING
+    assert test_item.properties["test_code"].type == types.Type.STRING
