@@ -146,7 +146,6 @@ class GeminiProvider:
                     system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
                     response_schema=_review_response_schema(),
-                    temperature=0.1,
                 ),
             )
 
@@ -209,7 +208,6 @@ class GeminiProvider:
                     system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
                     response_schema=_test_generation_response_schema(),
-                    temperature=0.2,
                 ),
             )
 

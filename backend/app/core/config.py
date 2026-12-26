@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://localhost/codeguardian"
 
     GEMINI_API_KEY: str | None = Field(default=None, repr=False)
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     GITHUB_CLIENT_ID: str | None = None
     GITHUB_CLIENT_SECRET: str | None = Field(
