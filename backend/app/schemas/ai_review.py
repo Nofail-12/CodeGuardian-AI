@@ -1,7 +1,14 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 
 class ReviewFindingInput(BaseModel):
@@ -30,8 +37,16 @@ class ReviewFindingInput(BaseModel):
     description: str = Field(min_length=1)
     file_path: str = Field(min_length=1, max_length=1000)
 
-    start_line: StrictInt = Field(gt=0)
-    end_line: StrictInt | None = Field(default=None, gt=0)
+    start_line: StrictInt
+    end_line: StrictInt | None = None
+
+    @field_validator("start_line", "end_line")
+    @classmethod
+    def validate_positive_line_numbers(cls, value):
+        if value is not None and value <= 0:
+            raise ValueError("Line numbers must be greater than zero.")
+
+        return value
 
     @model_validator(mode="after")
     def validate_line_range(self):
