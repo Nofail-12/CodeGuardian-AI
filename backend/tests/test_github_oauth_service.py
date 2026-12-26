@@ -9,6 +9,8 @@ from app.services.github_oauth_service import GitHubOAuthService
 import base64
 import json
 
+from pydantic import ValidationError
+
 
 
 def test_generate_state():
@@ -1014,4 +1016,258 @@ async def test_get_git_blob_rejects_oversized_response(monkeypatch):
         with pytest.raises(ValueError, match="response exceeds the allowed size"):
             await GitHubOAuthService.get_git_blob(
                 "test_token", "test-user", "test-repo", "a" * 40
+            )
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_review():
+    review_payload = {
+        "commit_id": "a" * 40,
+        "body": "Automated CodeGuardian review.",
+        "event": "COMMENT",
+        "comments": [
+            {
+                "path": "app/auth.py",
+                "body": "Potential authentication bug.",
+                "line": 12,
+                "side": "RIGHT",
+            }
+        ],
+    }
+
+    response_data = {
+        "id": 12345,
+        "html_url": "https://github.com/test-user/test-repo/pull/1#pullrequestreview-12345",
+        "state": "COMMENTED",
+    }
+
+    mock_response = MagicMock()
+    mock_response.json.return_value = response_data
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=mock_response
+        )
+
+        result = await GitHubOAuthService.create_pull_request_review(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=1,
+            review=review_payload,
+        )
+
+        mock_client.return_value.__aenter__.return_value.post.assert_awaited_once()
+
+        call_args = (
+            mock_client.return_value.__aenter__.return_value.post.call_args
+        )
+
+        assert call_args.args[0] == (
+            "https://api.github.com/repos/test-user/test-repo/"
+            "pulls/1/reviews"
+        )
+
+        assert call_args.kwargs["headers"]["Authorization"] == (
+            "Bearer test_token"
+        )
+
+        assert call_args.kwargs["json"] == review_payload
+
+    assert result == {
+        "id": 12345,
+        "html_url": response_data["html_url"],
+        "state": "COMMENTED",
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "pull_number",
+    [0, -1, True, "1"],
+)
+async def test_create_pull_request_review_rejects_invalid_pull_number(
+    pull_number,
+):
+    with pytest.raises(
+        ValueError,
+        match="Pull request number must be positive",
+    ):
+        await GitHubOAuthService.create_pull_request_review(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=pull_number,
+            review={
+                "commit_id": "a" * 40,
+                "body": "Review",
+            },
+        )
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_review_rejects_missing_repository_details():
+    with pytest.raises(ValueError, match="Repository owner is required"):
+        await GitHubOAuthService.create_pull_request_review(
+            access_token="test_token",
+            owner=" ",
+            repo="test-repo",
+            pull_number=1,
+            review={},
+        )
+
+    with pytest.raises(ValueError, match="Repository name is required"):
+        await GitHubOAuthService.create_pull_request_review(
+            access_token="test_token",
+            owner="test-user",
+            repo=" ",
+            pull_number=1,
+            review={},
+        )
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_review_rejects_invalid_payload():
+    with pytest.raises(ValueError, match="Review payload must be an object"):
+        await GitHubOAuthService.create_pull_request_review(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=1,
+            review=[],
+        )
+
+    with pytest.raises(ValidationError):
+        await GitHubOAuthService.create_pull_request_review(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            pull_number=1,
+            review={
+                "commit_id": "invalid",
+                "body": "Review",
+            },
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "response_data",
+    [
+        [],
+        {"id": 0, "html_url": "https://github.com/test/repo/pull/1"},
+        {"id": 123, "html_url": "http://github.com/test/repo/pull/1"},
+        {"id": 123, "html_url": "https://example.com/review"},
+    ],
+)
+async def test_create_pull_request_review_rejects_invalid_response(
+    response_data,
+):
+    mock_response = MagicMock()
+    mock_response.json.return_value = response_data
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="invalid review response|invalid review metadata",
+        ):
+            await GitHubOAuthService.create_pull_request_review(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                pull_number=1,
+                review={
+                    "commit_id": "a" * 40,
+                    "body": "Review",
+                },
+            )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status_code",
+    [401, 403, 404, 422, 429, 500],
+)
+async def test_create_pull_request_review_propagates_github_http_errors(
+    status_code,
+):
+    request = httpx.Request(
+        "POST",
+        "https://api.github.com/repos/test-user/test-repo/pulls/1/reviews",
+    )
+
+    response = httpx.Response(
+        status_code=status_code,
+        request=request,
+    )
+
+    mock_response = MagicMock()
+    mock_response.raise_for_status.side_effect = (
+        httpx.HTTPStatusError(
+            f"HTTP {status_code}",
+            request=request,
+            response=response,
+        )
+    )
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await GitHubOAuthService.create_pull_request_review(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                pull_number=1,
+                review={
+                    "commit_id": "a" * 40,
+                    "body": "Review",
+                },
+            )
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_review_rejects_invalid_state():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": 12345,
+        "html_url": "https://github.com/test-user/test-repo/pull/1",
+        "state": "unknown",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=mock_response
+        )
+
+        with pytest.raises(
+            ValueError,
+            match="invalid review metadata",
+        ):
+            await GitHubOAuthService.create_pull_request_review(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                pull_number=1,
+                review={
+                    "commit_id": "a" * 40,
+                    "body": "Review",
+                },
             )

@@ -31,6 +31,10 @@ class GitHubOAuthService:
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}"
     )
 
+    PULL_REQUEST_REVIEWS_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
+    )
+
     PULL_REQUEST_FILES_URL = (
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/files"
     )
@@ -581,6 +585,95 @@ class GitHubOAuthService:
             "head_sha": head_sha,
             "base_sha": base_sha,
         }
+
+    @staticmethod
+    async def create_pull_request_review(
+        access_token: str,
+        owner: str,
+        repo: str,
+        pull_number: int,
+        review: dict,
+    ) -> dict:
+        """Submit a review to a GitHub pull request."""
+
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not isinstance(repo, str) or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(pull_number, int)
+            or isinstance(pull_number, bool)
+            or pull_number <= 0
+        ):
+            raise ValueError("Pull request number must be positive.")
+
+        if not isinstance(review, dict):
+            raise ValueError("Review payload must be an object.")
+
+        from app.schemas.github_review import GitHubReviewRequest
+
+        validated_review = GitHubReviewRequest.model_validate(review)
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.PULL_REQUEST_REVIEWS_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            pull_number=pull_number,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json=validated_review.model_dump(
+                    exclude_none=True,
+                ),
+            )
+
+            response.raise_for_status()
+            data = response.json()
+
+        if not isinstance(data, dict):
+            raise ValueError(
+                "GitHub returned an invalid review response."
+            )
+
+        review_id = data.get("id")
+        html_url = data.get("html_url")
+        state = data.get("state")
+
+        allowed_states = {
+            "PENDING",
+            "COMMENTED",
+            "APPROVED",
+            "CHANGES_REQUESTED",
+        }
+
+        if (
+            not isinstance(review_id, int)
+            or isinstance(review_id, bool)
+            or review_id <= 0
+            or not isinstance(html_url, str)
+            or not html_url.startswith("https://github.com/")
+            or state not in allowed_states
+        ):
+            raise ValueError(
+                "GitHub returned invalid review metadata."
+            )
+
+        return {
+            "id": review_id,
+            "html_url": html_url,
+            "state": state,
+        }
+
 
     @staticmethod
     async def get_pull_request_files(
