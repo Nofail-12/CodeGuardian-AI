@@ -16,6 +16,8 @@ from app.models import (
     ReviewFinding,
     GeneratedTest,
     TestRun,
+    GitHubOAuthConnection,
+    GitHubReviewPublication,
 )
 
 
