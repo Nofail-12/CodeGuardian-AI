@@ -5,7 +5,7 @@ from app.schemas.ai_test_generation import AITestGenerationResponse
 
 from app.services.ai_test_generation_prompt import TestGenerationPrompt
 
-import httpx
+import httpx2
 import pytest
 from google.genai import errors
 
@@ -177,7 +177,7 @@ async def test_server_error():
 @pytest.mark.anyio
 async def test_network_error():
     provider = create_provider(
-        side_effect=httpx.ConnectError("Connection failed")
+        side_effect=httpx2.ConnectError("Connection failed")
     )
 
     with pytest.raises(GeminiUnavailableError):
@@ -326,7 +326,7 @@ async def test_generate_tests_server_error():
 @pytest.mark.anyio
 async def test_generate_tests_network_error():
     provider = create_provider(
-        side_effect=httpx.ConnectError("Connection failed")
+        side_effect=httpx2.ConnectError("Connection failed")
     )
 
     with pytest.raises(GeminiUnavailableError):

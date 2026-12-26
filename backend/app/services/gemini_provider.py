@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
@@ -91,7 +91,7 @@ class GeminiProvider:
                 "Gemini service is temporarily unavailable."
             ) from exc
 
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise GeminiUnavailableError(
                 "Could not connect to the Gemini service."
             ) from exc
@@ -154,7 +154,7 @@ class GeminiProvider:
                 "Gemini service is temporarily unavailable."
             ) from exc
 
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise GeminiUnavailableError(
                 "Could not connect to the Gemini service."
             ) from exc
