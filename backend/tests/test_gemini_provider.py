@@ -38,6 +38,7 @@ def test_provider_initializes_successfully():
     ) as mock_client:
 
         mock_settings.return_value.GEMINI_API_KEY = "test-api-key"
+        mock_settings.return_value.GEMINI_MODEL = "gemini-test-model"
 
         provider = GeminiProvider()
 
@@ -45,7 +46,7 @@ def test_provider_initializes_successfully():
             api_key="test-api-key"
         )
 
-        assert provider.model_name == "gemini-2.5-flash"
+        assert provider.model_name == "gemini-test-model"
 
 
 def test_provider_rejects_missing_api_key():

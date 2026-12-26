@@ -51,7 +51,7 @@ class GeminiProvider:
             api_key=settings.GEMINI_API_KEY
         )
 
-        self.model_name = "gemini-2.5-flash"
+        self.model_name = settings.GEMINI_MODEL
 
     async def generate_review(
         self,
