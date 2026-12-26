@@ -29,6 +29,11 @@ class CodeReview(Base):
         nullable=False,
     )
 
+    reviewed_head_sha: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

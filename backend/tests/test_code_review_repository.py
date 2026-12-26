@@ -58,12 +58,16 @@ def setup_pull_request(db):
 
 
 def test_create_code_review(db, setup_pull_request):
+    reviewed_sha = "a" * 40
+
     review = CodeReviewRepository(db).create(
         pull_request_id=setup_pull_request.id,
+        reviewed_head_sha=reviewed_sha,
     )
 
     assert review.pull_request_id == setup_pull_request.id
     assert review.status == "pending"
+    assert review.reviewed_head_sha == reviewed_sha
 
 
 def test_get_code_review_by_id(db, setup_pull_request):

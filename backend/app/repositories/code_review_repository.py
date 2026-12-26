@@ -44,10 +44,12 @@ class CodeReviewRepository:
         self,
         pull_request_id: uuid.UUID,
         status: str = "pending",
+        reviewed_head_sha: str | None = None,
     ) -> CodeReview:
         review = CodeReview(
             pull_request_id=pull_request_id,
             status=status,
+            reviewed_head_sha=reviewed_head_sha,
         )
 
         self.db.add(review)
@@ -66,6 +68,7 @@ class CodeReviewRepository:
             "model_name",
             "started_at",
             "completed_at",
+            "reviewed_head_sha",
         }
 
         for field, value in updates.items():

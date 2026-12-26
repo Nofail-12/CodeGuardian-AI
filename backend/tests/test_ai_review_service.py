@@ -120,6 +120,7 @@ async def test_review_pull_request_success(
     review = SimpleNamespace(
         id=uuid4(),
         status="in_progress",
+        reviewed_head_sha=None,
     )
 
     service.review_repository.create.return_value = review
@@ -152,6 +153,12 @@ async def test_review_pull_request_success(
 
     assert result is review
     assert review.status == "completed"
+
+    service.review_repository.create.assert_called_once_with(
+        pull_request_id=pull_request_id,
+        status="in_progress",
+        reviewed_head_sha="head123",
+    )
     assert review.summary == "Authentication changes reviewed."
     assert review.model_name == "gemini-test-model"
     assert review.completed_at is not None

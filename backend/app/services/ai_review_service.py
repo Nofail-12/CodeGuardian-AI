@@ -72,6 +72,7 @@ class AIReviewService:
         review = self.review_repository.create(
             pull_request_id=pull_request_id,
             status="in_progress",
+            reviewed_head_sha=diff["head_sha"],
         )
 
         self.review_repository.update(
