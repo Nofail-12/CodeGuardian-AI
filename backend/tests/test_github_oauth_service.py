@@ -1271,3 +1271,179 @@ async def test_create_pull_request_review_rejects_invalid_state():
                     "body": "Review",
                 },
             )
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_comment():
+    body = "CodeGuardian AI test execution report."
+
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": 12345,
+        "html_url": "https://github.com/test-user/test-repo/pull/1#issuecomment-12345",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value.__aenter__.return_value
+        mock_instance.post = AsyncMock(return_value=mock_response)
+
+        result = await GitHubOAuthService.create_pull_request_comment(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            issue_number=1,
+            body=body,
+        )
+
+    assert result == {
+        "id": 12345,
+        "html_url": "https://github.com/test-user/test-repo/pull/1#issuecomment-12345",
+    }
+
+    mock_instance.post.assert_awaited_once()
+
+    args, kwargs = mock_instance.post.call_args
+
+    assert args[0] == (
+        "https://api.github.com/repos/test-user/test-repo/issues/1/comments"
+    )
+    assert kwargs["json"] == {"body": body}
+    assert kwargs["headers"]["Authorization"] == "Bearer test_token"
+
+
+@pytest.mark.anyio
+async def test_update_pull_request_comment():
+    body = "Updated CodeGuardian AI test report."
+
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": 12345,
+        "html_url": "https://github.com/test-user/test-repo/pull/1#issuecomment-12345",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value.__aenter__.return_value
+        mock_instance.patch = AsyncMock(return_value=mock_response)
+
+        result = await GitHubOAuthService.update_pull_request_comment(
+            access_token="test_token",
+            owner="test-user",
+            repo="test-repo",
+            comment_id=12345,
+            body=body,
+        )
+
+    assert result == {
+        "id": 12345,
+        "html_url": "https://github.com/test-user/test-repo/pull/1#issuecomment-12345",
+    }
+
+    mock_instance.patch.assert_awaited_once()
+
+    args, kwargs = mock_instance.patch.call_args
+
+    assert args[0] == (
+        "https://api.github.com/repos/test-user/test-repo/issues/comments/12345"
+    )
+    assert kwargs["json"] == {"body": body}
+    assert kwargs["headers"]["Authorization"] == "Bearer test_token"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "kwargs, expected_error",
+    [
+        ({"owner": "", "repo": "test-repo", "issue_number": 1, "body": "Report"}, "Repository owner is required."),
+        ({"owner": "test-user", "repo": "", "issue_number": 1, "body": "Report"}, "Repository name is required."),
+        ({"owner": "test-user", "repo": "test-repo", "issue_number": 0, "body": "Report"}, "Issue number must be positive."),
+        ({"owner": "test-user", "repo": "test-repo", "issue_number": True, "body": "Report"}, "Issue number must be positive."),
+        ({"owner": "test-user", "repo": "test-repo", "issue_number": 1, "body": " "}, "Comment body is required."),
+    ],
+)
+async def test_create_pull_request_comment_rejects_invalid_arguments(
+    kwargs,
+    expected_error,
+):
+    with pytest.raises(ValueError, match=expected_error):
+        await GitHubOAuthService.create_pull_request_comment(
+            access_token="test_token",
+            **kwargs,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "kwargs, expected_error",
+    [
+        ({"owner": "", "repo": "test-repo", "comment_id": 123, "body": "Report"}, "Repository owner is required."),
+        ({"owner": "test-user", "repo": "", "comment_id": 123, "body": "Report"}, "Repository name is required."),
+        ({"owner": "test-user", "repo": "test-repo", "comment_id": 0, "body": "Report"}, "Comment ID must be positive."),
+        ({"owner": "test-user", "repo": "test-repo", "comment_id": True, "body": "Report"}, "Comment ID must be positive."),
+        ({"owner": "test-user", "repo": "test-repo", "comment_id": 123, "body": " "}, "Comment body is required."),
+    ],
+)
+async def test_update_pull_request_comment_rejects_invalid_arguments(
+    kwargs,
+    expected_error,
+):
+    with pytest.raises(ValueError, match=expected_error):
+        await GitHubOAuthService.update_pull_request_comment(
+            access_token="test_token",
+            **kwargs,
+        )
+
+
+@pytest.mark.anyio
+async def test_create_pull_request_comment_rejects_invalid_response():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": "invalid",
+        "html_url": "https://github.com/test-user/test-repo/pull/1",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value.__aenter__.return_value
+        mock_instance.post = AsyncMock(return_value=mock_response)
+
+        with pytest.raises(ValueError, match="invalid comment metadata"):
+            await GitHubOAuthService.create_pull_request_comment(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                issue_number=1,
+                body="Report",
+            )
+
+
+@pytest.mark.anyio
+async def test_update_pull_request_comment_rejects_mismatched_response_id():
+    mock_response = MagicMock()
+    mock_response.json.return_value = {
+        "id": 99999,
+        "html_url": "https://github.com/test-user/test-repo/pull/1",
+    }
+    mock_response.raise_for_status.return_value = None
+
+    with patch(
+        "app.services.github_oauth_service.httpx.AsyncClient"
+    ) as mock_client:
+        mock_instance = mock_client.return_value.__aenter__.return_value
+        mock_instance.patch = AsyncMock(return_value=mock_response)
+
+        with pytest.raises(ValueError, match="invalid comment metadata"):
+            await GitHubOAuthService.update_pull_request_comment(
+                access_token="test_token",
+                owner="test-user",
+                repo="test-repo",
+                comment_id=12345,
+                body="Updated report",
+            )

@@ -5,6 +5,7 @@ from sqlalchemy import pool
 
 from alembic import context
 
+
 from app.core.config import get_settings
 from app.core.database import Base
 from app.models import (
@@ -18,6 +19,9 @@ from app.models import (
     TestRun,
     GitHubOAuthConnection,
     GitHubReviewPublication,
+)
+from app.models.github_test_report_publication import (
+    GitHubTestReportPublication,
 )
 
 

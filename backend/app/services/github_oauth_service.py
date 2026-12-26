@@ -35,6 +35,14 @@ class GitHubOAuthService:
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
     )
 
+    ISSUE_COMMENTS_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
+    )
+
+    ISSUE_COMMENT_URL = (
+        "https://api.github.com/repos/{owner}/{repo}/issues/comments/{comment_id}"
+    )
+
     PULL_REQUEST_FILES_URL = (
         "https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/files"
     )
@@ -673,6 +681,144 @@ class GitHubOAuthService:
             "html_url": html_url,
             "state": state,
         }
+
+    @staticmethod
+    async def create_pull_request_comment(
+        access_token: str,
+        owner: str,
+        repo: str,
+        issue_number: int,
+        body: str,
+    ) -> dict:
+        """Create a comment in a GitHub pull request conversation."""
+
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not isinstance(repo, str) or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(issue_number, int)
+            or isinstance(issue_number, bool)
+            or issue_number <= 0
+        ):
+            raise ValueError("Issue number must be positive.")
+
+        if not isinstance(body, str) or not body.strip():
+            raise ValueError("Comment body is required.")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.ISSUE_COMMENTS_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            issue_number=issue_number,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json={"body": body},
+            )
+
+            response.raise_for_status()
+            data = response.json()
+
+        if not isinstance(data, dict):
+            raise ValueError("GitHub returned an invalid comment response.")
+
+        comment_id = data.get("id")
+        html_url = data.get("html_url")
+
+        if (
+            not isinstance(comment_id, int)
+            or isinstance(comment_id, bool)
+            or comment_id <= 0
+            or not isinstance(html_url, str)
+            or not html_url.startswith("https://github.com/")
+        ):
+            raise ValueError("GitHub returned invalid comment metadata.")
+
+        return {
+            "id": comment_id,
+            "html_url": html_url,
+        }
+
+    @staticmethod
+    async def update_pull_request_comment(
+        access_token: str,
+        owner: str,
+        repo: str,
+        comment_id: int,
+        body: str,
+    ) -> dict:
+        """Update an existing GitHub pull request conversation comment."""
+
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("Repository owner is required.")
+
+        if not isinstance(repo, str) or not repo.strip():
+            raise ValueError("Repository name is required.")
+
+        if (
+            not isinstance(comment_id, int)
+            or isinstance(comment_id, bool)
+            or comment_id <= 0
+        ):
+            raise ValueError("Comment ID must be positive.")
+
+        if not isinstance(body, str) or not body.strip():
+            raise ValueError("Comment body is required.")
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        url = GitHubOAuthService.ISSUE_COMMENT_URL.format(
+            owner=owner.strip(),
+            repo=repo.strip(),
+            comment_id=comment_id,
+        )
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.patch(
+                url,
+                headers=headers,
+                json={"body": body},
+            )
+
+            response.raise_for_status()
+            data = response.json()
+
+        if not isinstance(data, dict):
+            raise ValueError("GitHub returned an invalid comment response.")
+
+        returned_id = data.get("id")
+        html_url = data.get("html_url")
+
+        if (
+            not isinstance(returned_id, int)
+            or isinstance(returned_id, bool)
+            or returned_id != comment_id
+            or not isinstance(html_url, str)
+            or not html_url.startswith("https://github.com/")
+        ):
+            raise ValueError("GitHub returned invalid comment metadata.")
+
+        return {
+            "id": returned_id,
+            "html_url": html_url,
+        }
+
+
 
 
     @staticmethod

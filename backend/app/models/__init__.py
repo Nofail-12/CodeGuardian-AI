@@ -8,6 +8,9 @@ from app.models.generated_test import GeneratedTest
 from app.models.test_run import TestRun
 from app.models.github_oauth_connection import GitHubOAuthConnection
 from app.models.github_review_publication import GitHubReviewPublication
+from app.models.github_test_report_publication import (
+    GitHubTestReportPublication,
+)
 
 __all__ = [
     "User",
@@ -20,4 +23,5 @@ __all__ = [
     "TestRun",
     "GitHubOAuthConnection",
     "GitHubReviewPublication",
+    "GitHubTestReportPublication",
 ]
