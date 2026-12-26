@@ -176,9 +176,35 @@ class GitHubReviewPublishingService:
         except IntegrityError as exc:
             self.db.rollback()
 
+            # Another request may have created the reservation
+            # while this request was attempting to create it.
+            existing_publication = (
+                self.publication_repository.get_by_code_review_id(
+                    code_review_id
+                )
+            )
+
+            if existing_publication is not None:
+                self._validate_publication_state(existing_publication)
+
+                if existing_publication.request_hash != request_hash:
+                    raise GitHubReviewPublishingValidationError(
+                        "Publication payload differs from the existing reservation."
+                    ) from exc
+
+                if (
+                    existing_publication.reviewed_head_sha.lower()
+                    != reviewed_head_sha.lower()
+                ):
+                    raise GitHubReviewPublishingValidationError(
+                        "Publication commit differs from the existing reservation."
+                    ) from exc
+
+                return existing_publication
+
             raise GitHubReviewPublishingValidationError(
-                "A publication reservation already exists. "
-                "Please retry after checking its status."
+                "A publication reservation already exists or could not be confirmed. "
+                "Please check its status."
             ) from exc
 
     def _claim_publication(self, publication) -> None:
