@@ -129,17 +129,29 @@ def test_callback_successfully_authenticates_new_user(client):
                 "code": "test_code",
                 "state": state,
             },
+            follow_redirects=False,
         )
 
-    assert response.status_code == 200
+    assert response.status_code == 303
 
-    data = response.json()
+    assert response.headers["location"] == (
+        "http://127.0.0.1:3000/dashboard"
+    )
 
-    assert data["message"] == "GitHub authentication successful."
-    assert data["access_token"] == "test.jwt.token"
-    assert data["token_type"] == "bearer"
-    assert data["user"]["id"] == str(user_id)
-    assert data["user"]["github_username"] == "test_user"
+    assert response.headers["cache-control"] == "no-store"
+
+    assert response.content == b""
+
+    set_cookie = response.headers["set-cookie"]
+
+    assert "access_token=test.jwt.token" in set_cookie
+    assert "httponly" in set_cookie.lower()
+    assert "samesite=lax" in set_cookie.lower()
+    assert "max-age=1800" in set_cookie.lower()
+    assert "path=/" in set_cookie.lower()
+    assert "secure" not in set_cookie.lower()
+
+    assert "oauth_state" in set_cookie
 
     mock_user_service.return_value.create_user.assert_called_once()
 
@@ -149,3 +161,52 @@ def test_callback_successfully_authenticates_new_user(client):
         scopes="read:user user:email repo",
         token_type="bearer",
     )
+
+def test_logout_clears_access_token_cookie(client):
+    user_id = uuid4()
+
+    user = SimpleNamespace(
+        id=user_id,
+        github_username="test_user",
+        email="test@example.com",
+        avatar_url=None,
+    )
+
+    with patch(
+        "app.api.dependencies.verify_access_token",
+        return_value=user_id,
+    ), patch(
+        "app.api.dependencies.UserService"
+    ) as mock_user_service:
+
+        mock_user_service.return_value.get_user.return_value = user
+
+        client.cookies.set("access_token", "test.jwt.token")
+
+        response = client.post(
+            "/api/v1/auth/logout",
+            headers={"Origin": "http://127.0.0.1:3000"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "message": "Successfully logged out."
+    }
+
+    set_cookie = response.headers["set-cookie"].lower()
+
+    assert "access_token=" in set_cookie
+    assert "max-age=0" in set_cookie
+    assert "httponly" in set_cookie
+    assert "path=/" in set_cookie
+    assert "samesite=lax" in set_cookie
+
+
+def test_logout_does_not_return_access_token(client):
+    response = client.post(
+        "/api/v1/auth/logout",
+        headers={"Origin": "http://127.0.0.1:3000"},
+    )
+
+    assert response.status_code == 401
+    assert "test.jwt.token" not in response.text

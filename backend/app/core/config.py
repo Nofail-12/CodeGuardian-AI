@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
 
     API_V1_PREFIX: str = "/api/v1"
+    FRONTEND_URL: str = "http://127.0.0.1:3000"
 
     DATABASE_URL: str = "postgresql+psycopg://localhost/codeguardian"
 

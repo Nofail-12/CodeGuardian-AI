@@ -3,6 +3,10 @@ import httpx
 
 from app.api.dependencies import get_current_user
 
+from datetime import timedelta
+
+from app.core.config import get_settings
+
 from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
@@ -23,6 +27,7 @@ router = APIRouter(
     tags=["Authentication"],
 )
 
+settings = get_settings()
 
 def oauth_error(detail: str, status_code: int = 400):
     """Return an OAuth error and clear the temporary state cookie."""
@@ -155,18 +160,23 @@ async def github_callback(
         # Generate our application's JWT.
         access_token = create_access_token(user.id)
 
-        response = JSONResponse(
-            content={
-                "message": "GitHub authentication successful.",
-                "access_token": access_token,
-                "token_type": "bearer",
-                "user": {
-                    "id": str(user.id),
-                    "github_username": user.github_username,
-                    "email": user.email,
-                    "avatar_url": user.avatar_url,
-                },
-            }
+        response = RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/dashboard",
+            status_code=303,
+        )
+
+        response.set_cookie(
+            key="access_token",
+            value=access_token,
+            httponly=True,
+            secure=settings.ENVIRONMENT == "production",
+            samesite="lax",
+            max_age=int(
+                timedelta(
+                    minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
+                ).total_seconds()
+            ),
+            path="/",
         )
 
         response.delete_cookie(
@@ -204,3 +214,25 @@ def get_authenticated_user(
         "email": current_user.email,
         "avatar_url": current_user.avatar_url,
     }
+
+@router.post("/logout")
+def logout(
+    current_user=Depends(get_current_user),
+):
+    """Log out the current user by clearing the authentication cookie."""
+
+    response = JSONResponse(
+        content={"message": "Successfully logged out."},
+    )
+
+    response.delete_cookie(
+        key="access_token",
+        path="/",
+        httponly=True,
+        secure=settings.ENVIRONMENT == "production",
+        samesite="lax",
+    )
+
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
