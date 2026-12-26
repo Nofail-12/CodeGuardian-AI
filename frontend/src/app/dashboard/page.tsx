@@ -29,6 +29,29 @@ interface PullRequest {
   repository_id: string;
 }
 
+interface ReviewFinding {
+  id: string;
+  category: "bug" | "security" | "performance" | "code_quality";
+  severity: "critical" | "high" | "medium" | "low";
+  title: string;
+  description: string;
+  file_path: string;
+  start_line: number;
+  end_line: number | null;
+}
+
+interface CodeReview {
+  id: string;
+  pull_request_id: string;
+  status: "pending" | "in_progress" | "completed" | "failed";
+  summary: string | null;
+  model_name: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  findings: ReviewFinding[];
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
 export default function DashboardPage() {
@@ -41,6 +64,9 @@ export default function DashboardPage() {
   const [pullRequests, setPullRequests] = useState<PullRequest[]>([]);
   const [pullRequestsLoading, setPullRequestsLoading] = useState(false);
   const [pullRequestError, setPullRequestError] = useState("");
+  const [reviews, setReviews] = useState<Record<string, CodeReview>>({});
+  const [reviewLoading, setReviewLoading] = useState<string | null>(null);
+  const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({});
 
   async function loadRepositories() {
   setRepositoriesLoading(true);
@@ -135,6 +161,50 @@ async function loadPullRequests() {
     );
   } finally {
     setPullRequestsLoading(false);
+  }
+}
+
+    async function handleStartReview(pullRequestId: string) {
+  setReviewLoading(pullRequestId);
+
+  setReviewErrors((previous) => ({
+    ...previous,
+    [pullRequestId]: "",
+  }));
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/pull-requests/${pullRequestId}/review`,
+      {
+        method: "POST",
+        credentials: "include",
+      },
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.detail || "Unable to complete AI code review.",
+      );
+    }
+
+    const review: CodeReview = data;
+
+    setReviews((previous) => ({
+      ...previous,
+      [pullRequestId]: review,
+    }));
+  } catch (error) {
+    setReviewErrors((previous) => ({
+      ...previous,
+      [pullRequestId]:
+        error instanceof Error
+          ? error.message
+          : "AI code review failed.",
+    }));
+  } finally {
+    setReviewLoading(null);
   }
 }
 
@@ -438,7 +508,7 @@ async function loadPullRequests() {
                 return (
                   <div
                     key={pullRequest.id}
-                    className="flex flex-col justify-between gap-4 rounded-xl border border-white/[0.08] bg-white/[0.02] p-5 sm:flex-row sm:items-center"
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-5"
                   >
                     <div>
                       <h3 className="font-medium text-white">
@@ -450,11 +520,99 @@ async function loadPullRequests() {
                       </p>
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-3">
                     <span
-                      className={`w-fit rounded-full px-3 py-1 text-xs font-medium capitalize ${statusClasses}`}
+                        className={`w-fit rounded-full px-3 py-1 text-xs font-medium capitalize ${statusClasses}`}
                     >
-                      {pullRequest.state}
+                        {pullRequest.state}
                     </span>
+
+                    <button
+                        onClick={() => handleStartReview(pullRequest.id)}
+                        disabled={reviewLoading !== null}
+                        className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {reviewLoading === pullRequest.id
+                        ? "Analyzing..."
+                        : "Run AI Review"}
+                    </button>
+                    </div>
+                            {reviewErrors[pullRequest.id] && (
+  <p className="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+    {reviewErrors[pullRequest.id]}
+  </p>
+)}
+
+{reviews[pullRequest.id] && (
+  <div className="mt-6 border-t border-white/10 pt-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h4 className="text-lg font-semibold">
+        AI Review Results
+      </h4>
+
+      <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-400">
+        {reviews[pullRequest.id].status}
+      </span>
+    </div>
+
+    {reviews[pullRequest.id].summary && (
+      <p className="mt-4 text-sm leading-7 text-slate-300">
+        {reviews[pullRequest.id].summary}
+      </p>
+    )}
+
+    <div className="mt-5 space-y-3">
+      {reviews[pullRequest.id].findings.map((finding) => {
+        const severityClasses = {
+          critical: "bg-red-500/10 text-red-400",
+          high: "bg-orange-500/10 text-orange-400",
+          medium: "bg-yellow-500/10 text-yellow-400",
+          low: "bg-blue-500/10 text-blue-400",
+        };
+
+        return (
+          <div
+            key={finding.id}
+            className="rounded-xl border border-white/10 bg-[#080d18] p-4"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${severityClasses[finding.severity]}`}
+              >
+                {finding.severity}
+              </span>
+
+              <span className="text-xs text-slate-500">
+                {finding.category.replace("_", " ")}
+              </span>
+            </div>
+
+            <h5 className="mt-3 font-medium text-white">
+              {finding.title}
+            </h5>
+
+            <p className="mt-2 text-sm leading-6 text-slate-400">
+              {finding.description}
+            </p>
+
+            <p className="mt-3 text-xs text-blue-400">
+              {finding.file_path} : {finding.start_line}
+              {finding.end_line
+                ? `-${finding.end_line}`
+                : ""}
+            </p>
+          </div>
+        );
+      })}
+
+      {reviews[pullRequest.id].findings.length === 0 && (
+        <p className="rounded-lg border border-white/10 p-4 text-sm text-emerald-400">
+          No issues were identified in this review.
+        </p>
+      )}
+    </div>
+  </div>
+)}
                   </div>
                 );
               })}
