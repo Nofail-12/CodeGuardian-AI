@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
@@ -35,6 +35,14 @@ from app.services.test_execution_service import (
     TestExecutionService,
     TestExecutionServiceError,
     TestExecutionValidationError,
+)
+
+from app.schemas.test_analytics import TestAnalyticsResponse
+from app.services.test_analytics_service import (
+    TestAnalyticsAccessError,
+    TestAnalyticsService,
+    TestAnalyticsServiceError,
+    TestAnalyticsValidationError,
 )
 
 
@@ -268,3 +276,41 @@ def get_test_runs(
     return TestRunRepository(
         db
     ).get_by_code_review_id(review.id)
+
+
+@router.get(
+    "/reviews/{review_id}/analytics",
+    response_model=TestAnalyticsResponse,
+)
+def get_test_analytics(
+    review_id: UUID,
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve test execution analytics for an owned code review."""
+
+    try:
+        return TestAnalyticsService(db).get_analytics(
+            user_id=current_user.id,
+            review_id=review_id,
+            limit=limit,
+        )
+
+    except TestAnalyticsAccessError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found or access denied.",
+        ) from exc
+
+    except TestAnalyticsValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    except TestAnalyticsServiceError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to calculate test execution analytics.",
+        ) from exc

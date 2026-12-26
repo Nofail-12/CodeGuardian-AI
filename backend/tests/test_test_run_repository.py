@@ -12,6 +12,9 @@ from app.repositories.code_review_repository import CodeReviewRepository
 from app.repositories.pull_request_repository import PullRequestRepository
 from app.repositories.repository_repository import RepositoryRepository
 from app.repositories.test_run_repository import TestRunRepository
+from app.repositories.test_analytics_repository import (
+    TestRunAnalyticsRepository,
+)
 
 
 @pytest.fixture
@@ -142,3 +145,121 @@ def test_get_by_code_review_id_returns_test_runs(
         first.id,
         second.id,
     }
+
+def test_get_recent_runs_returns_empty_list(
+    db,
+    setup_code_review,
+):
+    repository = TestRunAnalyticsRepository(db)
+
+    result = repository.get_recent_runs(setup_code_review.id)
+
+    assert result == []
+
+
+def test_get_recent_runs_uses_default_limit(
+    db,
+    setup_code_review,
+):
+    repository = TestRunAnalyticsRepository(db)
+
+    for _ in range(35):
+        TestRunRepository(db).create(
+            code_review_id=setup_code_review.id,
+        )
+
+    result = repository.get_recent_runs(setup_code_review.id)
+
+    assert len(result) == 30
+
+
+def test_get_recent_runs_respects_custom_limit(
+    db,
+    setup_code_review,
+):
+    repository = TestRunAnalyticsRepository(db)
+
+    for _ in range(5):
+        TestRunRepository(db).create(
+            code_review_id=setup_code_review.id,
+        )
+
+    result = repository.get_recent_runs(
+        setup_code_review.id,
+        limit=2,
+    )
+
+    assert len(result) == 2
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [0, -1, 101, True, 1.5, "30", None],
+)
+def test_get_recent_runs_rejects_invalid_limit(
+    db,
+    setup_code_review,
+    limit,
+):
+    repository = TestRunAnalyticsRepository(db)
+
+    with pytest.raises(ValueError):
+        repository.get_recent_runs(
+            setup_code_review.id,
+            limit=limit,
+        )
+
+
+def test_get_recent_runs_only_returns_requested_review(
+    db,
+    setup_code_review,
+):
+    repository = TestRunAnalyticsRepository(db)
+
+    other_user = User(
+        github_user_id=uuid4().int % 2_000_000_000,
+        github_username=f"other_{uuid4().hex[:12]}",
+    )
+    db.add(other_user)
+    db.flush()
+
+    other_connection = GitHubOAuthConnection(
+        user_id=other_user.id,
+        encrypted_access_token="encrypted_test_token",
+    )
+    db.add(other_connection)
+    db.flush()
+
+    other_repository = RepositoryRepository(db).create(
+        github_repo_id=uuid4().int % 2_000_000_000,
+        full_name=f"other-user/repo-{uuid4().hex[:8]}",
+        default_branch="main",
+        is_private=False,
+        connection_id=other_connection.id,
+    )
+
+    other_pull_request = PullRequestRepository(db).create(
+        github_pr_id=uuid4().int % 2_000_000_000,
+        pr_number=1,
+        title="Another pull request",
+        state="open",
+        head_sha="other_head",
+        base_sha="other_base",
+        repository_id=other_repository.id,
+    )
+
+    other_review = CodeReviewRepository(db).create(
+        pull_request_id=other_pull_request.id,
+    )
+
+    expected = TestRunRepository(db).create(
+        code_review_id=setup_code_review.id,
+    )
+    TestRunRepository(db).create(
+        code_review_id=other_review.id,
+    )
+
+    result = repository.get_recent_runs(setup_code_review.id)
+
+    assert len(result) == 1
+    assert result[0].id == expected.id
