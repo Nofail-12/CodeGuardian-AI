@@ -136,3 +136,52 @@ def test_update_rejects_disallowed_field(db, setup_pull_request):
             review,
             pull_request_id=uuid4(),
         )
+
+def test_get_by_connection_id(db, setup_pull_request):
+    repository = CodeReviewRepository(db)
+
+    first_review = repository.create(
+        pull_request_id=setup_pull_request.id,
+    )
+
+    second_review = repository.create(
+        pull_request_id=setup_pull_request.id,
+    )
+
+    result = repository.get_by_connection_id(
+        connection_id=(
+            setup_pull_request.repository.github_oauth_connection_id
+        ),
+    )
+
+    assert len(result) == 2
+    assert {review.id for review in result} == {
+        first_review.id,
+        second_review.id,
+    }
+
+
+def test_get_by_connection_id_returns_empty_for_unknown_connection(db):
+    result = CodeReviewRepository(db).get_by_connection_id(
+        connection_id=uuid4(),
+    )
+
+    assert result == []
+
+
+def test_get_by_connection_id_respects_limit(db, setup_pull_request):
+    repository = CodeReviewRepository(db)
+
+    for _ in range(3):
+        repository.create(
+            pull_request_id=setup_pull_request.id,
+        )
+
+    result = repository.get_by_connection_id(
+        connection_id=(
+            setup_pull_request.repository.github_oauth_connection_id
+        ),
+        limit=2,
+    )
+
+    assert len(result) == 2

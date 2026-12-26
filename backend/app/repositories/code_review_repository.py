@@ -2,7 +2,7 @@
 import uuid
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.pull_request import PullRequest
 from app.models.repository import Repository
@@ -36,6 +36,33 @@ class CodeReviewRepository:
                 CodeReview.pull_request_id == pull_request_id
             )
             .order_by(CodeReview.created_at.desc())
+        )
+
+        return list(self.db.scalars(statement).all())
+
+    def get_by_connection_id(
+        self,
+        connection_id: uuid.UUID,
+        limit: int = 50,
+    ) -> list[CodeReview]:
+        statement = (
+            select(CodeReview)
+            .join(
+                PullRequest,
+                CodeReview.pull_request_id == PullRequest.id,
+            )
+            .join(
+                Repository,
+                PullRequest.repository_id == Repository.id,
+            )
+            .where(
+                Repository.github_oauth_connection_id == connection_id,
+            )
+            .options(
+                selectinload(CodeReview.findings),
+            )
+            .order_by(CodeReview.created_at.desc())
+            .limit(limit)
         )
 
         return list(self.db.scalars(statement).all())

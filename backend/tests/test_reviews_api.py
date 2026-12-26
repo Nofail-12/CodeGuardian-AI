@@ -288,3 +288,72 @@ def test_get_review_returns_404_for_unowned_review(
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Review not found."
+
+def test_get_review_history_requires_authentication(client):
+    response = client.get("/api/v1/reviews")
+
+    assert response.status_code == 401
+
+
+def test_get_review_history_success(authenticated_client):
+    client, user = authenticated_client
+    connection = SimpleNamespace(id=uuid4())
+    reviews = [create_review(), create_review()]
+
+    with (
+        patch(
+            "app.api.v1.endpoints.reviews.GitHubOAuthConnectionRepository"
+        ) as mock_connection_repository,
+        patch(
+            "app.api.v1.endpoints.reviews.CodeReviewRepository"
+        ) as mock_review_repository,
+    ):
+        mock_connection_repository.return_value.get_by_user_id.return_value = (
+            connection
+        )
+        mock_review_repository.return_value.get_by_connection_id.return_value = (
+            reviews
+        )
+
+        response = client.get("/api/v1/reviews")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 2
+    assert data[0]["status"] == "completed"
+    assert len(data[0]["findings"]) == 1
+
+    mock_connection_repository.return_value.get_by_user_id.assert_called_once_with(
+        user.id
+    )
+
+    mock_review_repository.return_value.get_by_connection_id.assert_called_once_with(
+        connection_id=connection.id,
+        limit=50,
+    )
+
+
+def test_get_review_history_returns_404_without_connection(
+    authenticated_client,
+):
+    client, user = authenticated_client
+
+    with patch(
+        "app.api.v1.endpoints.reviews.GitHubOAuthConnectionRepository"
+    ) as mock_repository:
+        mock_repository.return_value.get_by_user_id.return_value = None
+
+        response = client.get("/api/v1/reviews")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Review history not found."
+
+
+def test_get_review_history_validates_limit(authenticated_client):
+    client, _ = authenticated_client
+
+    response = client.get("/api/v1/reviews?limit=101")
+
+    assert response.status_code == 422

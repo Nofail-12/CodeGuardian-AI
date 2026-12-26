@@ -129,6 +129,33 @@ def get_review(
 
     return review
 
+@router.get(
+    "/reviews",
+    response_model=list[CodeReviewResponse],
+)
+def get_review_history(
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve review history for the authenticated user."""
+
+    connection = GitHubOAuthConnectionRepository(
+        db
+    ).get_by_user_id(current_user.id)
+
+    if connection is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Review history not found.",
+        )
+
+    return CodeReviewRepository(
+        db
+    ).get_by_connection_id(
+        connection_id=connection.id,
+        limit=limit,
+    )
 
 @router.post(
     "/reviews/{review_id}/generate-tests",
