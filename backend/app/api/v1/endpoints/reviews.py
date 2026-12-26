@@ -45,6 +45,16 @@ from app.services.test_analytics_service import (
     TestAnalyticsValidationError,
 )
 
+from app.schemas.github_commit_status import (
+    GitHubCommitStatusPublicationResponse,
+)
+from app.services.github_commit_status_publishing_service import (
+    GitHubCommitStatusPublishingAccessError,
+    GitHubCommitStatusPublishingService,
+    GitHubCommitStatusPublishingServiceError,
+    GitHubCommitStatusPublishingValidationError,
+)
+
 
 router = APIRouter(tags=["Code Reviews"])
 
@@ -313,4 +323,42 @@ def get_test_analytics(
         raise HTTPException(
             status_code=500,
             detail="Unable to calculate test execution analytics.",
+        ) from exc
+
+
+@router.post(
+    "/reviews/{review_id}/publish-status",
+    response_model=GitHubCommitStatusPublicationResponse,
+)
+async def publish_commit_status(
+    review_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Publish an AI review outcome to GitHub commit statuses."""
+
+    try:
+        return await GitHubCommitStatusPublishingService(
+            db
+        ).publish_status(
+            user_id=current_user.id,
+            review_id=review_id,
+        )
+
+    except GitHubCommitStatusPublishingAccessError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Code review not found or access denied.",
+        ) from exc
+
+    except GitHubCommitStatusPublishingValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    except GitHubCommitStatusPublishingServiceError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="GitHub commit status publication outcome is uncertain.",
         ) from exc
