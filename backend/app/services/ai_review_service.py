@@ -19,6 +19,14 @@ from app.services.pull_request_diff_service import (
     PullRequestDiffService,
 )
 
+from app.services.github_commit_status_publishing_service import (
+    GitHubCommitStatusPublishingService,
+)
+
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 class AIReviewServiceError(Exception):
     """Base exception for AI review orchestration failures."""
@@ -36,6 +44,7 @@ class AIReviewService:
         *,
         diff_service=None,
         provider=None,
+        status_publisher=None,
     ):
         self.db = db
 
@@ -46,9 +55,33 @@ class AIReviewService:
         )
 
         self.provider = provider
+        self.status_publisher = (
+            status_publisher
+            if status_publisher is not None
+            else GitHubCommitStatusPublishingService(db)
+        )
 
         self.review_repository = CodeReviewRepository(db)
         self.finding_repository = ReviewFindingRepository(db)
+
+    async def _publish_status_safely(
+        self,
+        user_id: UUID,
+        review_id: UUID,
+    ) -> None:
+        """Publish a GitHub status without interrupting the AI review workflow."""
+
+        try:
+            await self.status_publisher.publish_status(
+                user_id=user_id,
+                review_id=review_id,
+            )
+        except Exception:
+            self.db.rollback()
+            logger.exception(
+                "Unable to publish GitHub commit status for review %s",
+                review_id,
+            )
 
     async def review_pull_request(
         self,
@@ -81,6 +114,11 @@ class AIReviewService:
         )
 
         self.db.commit()
+
+        await self._publish_status_safely(
+            user_id=user_id,
+            review_id=review.id,
+        )
 
         try:
             # 3. Validate, limit and redact changed files.
@@ -149,6 +187,11 @@ class AIReviewService:
             self.db.commit()
             self.db.refresh(review)
 
+            await self._publish_status_safely(
+                user_id=user_id,
+                review_id=review.id,
+            )
+
             return review
 
         except Exception:
@@ -169,6 +212,11 @@ class AIReviewService:
                     )
 
                     self.db.commit()
+
+                    await self._publish_status_safely(
+                        user_id=user_id,
+                        review_id=review.id,
+                    )
 
             except Exception:
                 self.db.rollback()

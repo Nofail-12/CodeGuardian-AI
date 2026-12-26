@@ -1,7 +1,7 @@
 
 from types import SimpleNamespace
 from uuid import uuid4
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -78,6 +78,11 @@ def mock_provider():
     )
     return provider
 
+@pytest.fixture
+def mock_status_publisher():
+    publisher = MagicMock()
+    publisher.publish_status = AsyncMock()
+    return publisher
 
 @pytest.fixture
 def mock_review_repository():
@@ -104,6 +109,7 @@ async def test_review_pull_request_success(
     mock_db,
     mock_diff_service,
     mock_provider,
+    mock_status_publisher,
 ):
     user_id = uuid4()
     pull_request_id = uuid4()
@@ -112,6 +118,7 @@ async def test_review_pull_request_success(
         mock_db,
         diff_service=mock_diff_service,
         provider=mock_provider,
+        status_publisher=mock_status_publisher,
     )
 
     service.review_repository = MagicMock()
@@ -165,10 +172,22 @@ async def test_review_pull_request_success(
 
     assert mock_db.commit.call_count == 2
 
+    assert mock_status_publisher.publish_status.await_count == 2
+
+    mock_status_publisher.publish_status.assert_has_awaits(
+        [
+            call(user_id=user_id, review_id=review.id),
+            call(user_id=user_id, review_id=review.id),
+        ]
+    )
+
 
 @pytest.mark.anyio
 async def test_review_pull_request_marks_review_failed_when_provider_fails(
-    mock_db, mock_diff_service, mock_provider
+    mock_db,
+    mock_diff_service,
+    mock_provider,
+    mock_status_publisher,
 ):
     user_id = uuid4()
     pull_request_id = uuid4()
@@ -189,6 +208,7 @@ async def test_review_pull_request_marks_review_failed_when_provider_fails(
         mock_db,
         diff_service=mock_diff_service,
         provider=mock_provider,
+        status_publisher=mock_status_publisher,
     )
     service.review_repository = MagicMock()
 
@@ -213,6 +233,15 @@ async def test_review_pull_request_marks_review_failed_when_provider_fails(
     assert review.completed_at is not None
     service.finding_repository.create_many.assert_not_called()
     assert mock_db.rollback.call_count >= 1
+
+    assert mock_status_publisher.publish_status.await_count == 2
+
+    mock_status_publisher.publish_status.assert_has_awaits(
+        [
+            call(user_id=user_id, review_id=review.id),
+            call(user_id=user_id, review_id=review.id),
+        ]
+    )
 
 @pytest.mark.anyio
 async def test_review_pull_request_marks_review_failed_for_invalid_findings(
@@ -382,3 +411,54 @@ async def test_review_prompt_never_exposes_original_secrets(
     assert "original_patch" not in prompt_content
     assert "secrets_detected" not in prompt_content
     assert review.status == "completed"
+
+@pytest.mark.anyio
+async def test_review_succeeds_when_github_status_publishing_fails(
+    mock_db,
+    mock_diff_service,
+    mock_provider,
+    mock_status_publisher,
+):
+    user_id = uuid4()
+    pull_request_id = uuid4()
+
+    mock_status_publisher.publish_status.side_effect = RuntimeError(
+        "GitHub API unavailable."
+    )
+
+    review = SimpleNamespace(
+        id=uuid4(),
+        status="in_progress",
+        summary=None,
+        model_name=None,
+        completed_at=None,
+    )
+
+    service = AIReviewService(
+        mock_db,
+        diff_service=mock_diff_service,
+        provider=mock_provider,
+        status_publisher=mock_status_publisher,
+    )
+
+    service.review_repository = MagicMock()
+    service.finding_repository = MagicMock()
+
+    def update_review(review_object, **updates):
+        for field, value in updates.items():
+            setattr(review_object, field, value)
+        return review_object
+
+    service.review_repository.create.return_value = review
+    service.review_repository.update.side_effect = update_review
+    service.review_repository.get_by_id.return_value = review
+
+    result = await service.review_pull_request(
+        user_id=user_id,
+        pull_request_id=pull_request_id,
+    )
+
+    assert result is review
+    assert review.status == "completed"
+    assert mock_status_publisher.publish_status.await_count == 2
+    assert mock_db.rollback.call_count >= 2
