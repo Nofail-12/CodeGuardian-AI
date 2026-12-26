@@ -107,10 +107,11 @@ def test_update_rejects_unsupported_fields(repository):
     ):
         repository.update(
             publication,
-            request_hash="c" * 64,
+            invalid_field="not allowed",
         )
 
     repository.db.flush.assert_not_called()
+
 
 
 def test_claim_for_publishing_succeeds(repository):
@@ -167,3 +168,83 @@ def test_claim_for_publishing_only_targets_pending_publication(repository):
 
     assert publication_id.hex in compiled
     assert "pending" in compiled
+
+
+
+def test_claim_for_updating_succeeds(repository):
+    publication_id = uuid4()
+    started_at = datetime.now(timezone.utc)
+    new_hash = "c" * 64
+
+    result_mock = MagicMock()
+    result_mock.rowcount = 1
+    repository.db.execute.return_value = result_mock
+
+    result = repository.claim_for_updating(
+        publication_id,
+        request_hash=new_hash,
+        submission_started_at=started_at,
+    )
+
+    assert result is True
+    repository.db.execute.assert_called_once()
+    repository.db.flush.assert_called_once()
+
+
+def test_claim_for_updating_fails_if_already_claimed(repository):
+    publication_id = uuid4()
+
+    result_mock = MagicMock()
+    result_mock.rowcount = 0
+    repository.db.execute.return_value = result_mock
+
+    result = repository.claim_for_updating(
+        publication_id,
+        request_hash="c" * 64,
+        submission_started_at=datetime.now(timezone.utc),
+    )
+
+    assert result is False
+
+
+def test_claim_for_updating_requires_submitted_status_and_comment_id(
+    repository,
+):
+    publication_id = uuid4()
+
+    result_mock = MagicMock()
+    result_mock.rowcount = 1
+    repository.db.execute.return_value = result_mock
+
+    repository.claim_for_updating(
+        publication_id,
+        request_hash="c" * 64,
+        submission_started_at=datetime.now(timezone.utc),
+    )
+
+    statement = repository.db.execute.call_args.args[0]
+    compiled = str(
+        statement.compile(
+            compile_kwargs={"literal_binds": True}
+        )
+    )
+
+    assert publication_id.hex in compiled
+    assert "submitted" in compiled
+    assert "github_comment_id IS NOT NULL" in compiled
+
+
+def test_update_publication_allows_request_hash(repository):
+    publication = GitHubTestReportPublication(
+        test_run_id=uuid4(),
+        request_hash="b" * 64,
+    )
+
+    result = repository.update(
+        publication,
+        request_hash="c" * 64,
+    )
+
+    assert result is publication
+    assert publication.request_hash == "c" * 64
+    repository.db.flush.assert_called_once()

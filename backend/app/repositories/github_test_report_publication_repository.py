@@ -53,6 +53,7 @@ class GitHubTestReportPublicationRepository:
             "status",
             "github_comment_id",
             "html_url",
+            "request_hash",
             "attempt_count",
             "submission_started_at",
             "completed_at",
@@ -89,6 +90,36 @@ class GitHubTestReportPublicationRepository:
                     GitHubTestReportPublication.attempt_count + 1
                 ),
                 submission_started_at=submission_started_at,
+            )
+        )
+
+        result = self.db.execute(statement)
+        self.db.flush()
+
+        return result.rowcount == 1
+
+    def claim_for_updating(
+        self,
+        publication_id: uuid.UUID,
+        *,
+        request_hash: str,
+        submission_started_at,
+    ) -> bool:
+        statement = (
+            update(GitHubTestReportPublication)
+            .where(
+                GitHubTestReportPublication.id == publication_id,
+                GitHubTestReportPublication.status == "submitted",
+                GitHubTestReportPublication.github_comment_id.is_not(None),
+            )
+            .values(
+                status="publishing",
+                request_hash=request_hash,
+                attempt_count=(
+                    GitHubTestReportPublication.attempt_count + 1
+                ),
+                submission_started_at=submission_started_at,
+                completed_at=None,
             )
         )
 
