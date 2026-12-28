@@ -157,7 +157,7 @@ def test_generate_tests_returns_422_for_validation_failure(
 
     assert response.status_code == 422
     assert response.json()["detail"] == (
-        "Generated tests failed safety validation."
+        "Generated tests failed validation."
     )
 
 

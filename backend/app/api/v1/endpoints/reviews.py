@@ -185,7 +185,7 @@ async def generate_tests(
     except AITestGenerationValidationError as exc:
         raise HTTPException(
             status_code=422,
-            detail="Generated tests failed safety validation.",
+            detail=str(exc),
         ) from exc
 
     except AITestGenerationServiceError as exc:

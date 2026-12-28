@@ -95,6 +95,26 @@ SEVERITY LEVELS:
 - medium: A meaningful defect with limited or conditional impact.
 - low: A minor but actionable defect.
 
+DIFF LINE NUMBER RULES (STRICT):
+
+1. Use line numbers from the NEW version of each file.
+2. Only reference lines beginning with "+" in the supplied unified diff.
+3. Never use old-file line numbers from the "-" side.
+4. Context lines beginning with a space are not added lines.
+5. The first number after the "+" in a hunk header
+   identifies the starting new-file line number.
+6. Increment the new-file line number for every added line
+   and every context line.
+7. Do not increment it for removed lines.
+8. The finding start_line MUST identify an actual added line.
+9. If end_line is provided, it MUST identify an added line too.
+10. Every line in the inclusive start_line-end_line range
+    MUST be an added line.
+11. Prefer omitting end_line and using a single precise start_line.
+12. If you cannot confidently identify an added line,
+    do not report that finding.
+13. Never estimate, infer, or invent line numbers.
+
 OUTPUT REQUIREMENTS:
 
 Return a response matching the supplied structured response schema.

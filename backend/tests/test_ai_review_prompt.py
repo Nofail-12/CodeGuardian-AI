@@ -232,3 +232,39 @@ def test_prompt_includes_only_allowlisted_file_fields():
     assert "print" in prompt.user_content
     assert "unexpected_secret" not in prompt.user_content
     assert "must-not-be-included" not in prompt.user_content
+
+
+def test_system_instruction_requires_added_lines_for_findings():
+    prompt = AIReviewPromptBuilder.build(
+        repository="owner/project",
+        pull_request_number=1,
+        pull_request_title="Test",
+        base_sha="base",
+        head_sha="head",
+        files=[],
+    )
+
+    instruction = prompt.system_instruction
+
+    assert "NEW version" in instruction
+    assert 'lines beginning with "+"' in instruction
+    assert "Context lines" in instruction
+    assert "start_line MUST identify an actual added line" in instruction
+    assert "end_line is provided" in instruction
+    assert "Never estimate, infer, or invent line numbers" in instruction
+
+
+def test_system_instruction_prefers_single_line_findings():
+    prompt = AIReviewPromptBuilder.build(
+        repository="owner/project",
+        pull_request_number=1,
+        pull_request_title="Test",
+        base_sha="base",
+        head_sha="head",
+        files=[],
+    )
+
+    instruction = prompt.system_instruction
+
+    assert "Prefer omitting end_line" in instruction
+    assert "do not report that finding" in instruction

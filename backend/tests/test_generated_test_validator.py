@@ -52,7 +52,6 @@ def test_rejects_invalid_python_syntax(validator):
         "subprocess",
         "socket",
         "requests",
-        "pathlib",
     ],
 )
 def test_rejects_unsafe_imports(validator, module):
@@ -190,6 +189,7 @@ def test_rejects_dynamic_execution_helpers(validator, function_name):
         "__globals__",
         "__dict__",
         "__subclasses__",
+        "__init__",
     ],
 )
 def test_rejects_dunder_attribute_access(validator, attribute):
@@ -212,7 +212,6 @@ def test_rejects_dunder_attribute_access(validator, attribute):
         "import os as operating_system",
         "from os import system",
         "from subprocess import run",
-        "from pathlib import Path",
         "from . import helper",
         "from ..services import something",
     ],
@@ -244,6 +243,7 @@ def test_datetime():
 
     assert result.is_valid is True
     assert result.errors == ()
+
 
 def test_rejects_duplicate_generated_file_paths(validator):
     generated_tests = [
@@ -294,6 +294,56 @@ def test_accepts_unique_generated_file_paths(validator):
     ]
 
     result = validator.validate_batch(generated_tests)
+
+    assert result.is_valid is True
+    assert result.errors == ()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import html.parser",
+        "from html.parser import HTMLParser",
+    ],
+)
+def test_accepts_safe_testing_imports(validator, code):
+    generated_test = create_generated_test(code)
+
+    result = validator.validate(generated_test)
+
+    assert result.is_valid is True
+    assert result.errors == ()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import pathlib",
+        "from pathlib import Path",
+    ],
+)
+def test_rejects_pathlib_imports(validator, code):
+    generated_test = create_generated_test(code)
+
+    result = validator.validate(generated_test)
+
+    assert result.is_valid is False
+    assert any("Import is not allowed: pathlib" in error for error in result.errors)
+
+def test_accepts_init_method(validator):
+    generated_test = create_generated_test(
+        """
+class Example:
+    def __init__(self, value):
+        self.value = value
+
+
+def test_example():
+    assert Example(10).value == 10
+"""
+    )
+
+    result = validator.validate(generated_test)
 
     assert result.is_valid is True
     assert result.errors == ()

@@ -30,6 +30,7 @@ class GeneratedTestValidator:
     ALLOWED_IMPORTS = {
         "pytest",
         "unittest",
+        "html.parser",
         "unittest.mock",
         "typing",
         "collections",
@@ -189,7 +190,10 @@ class GeneratedTestValidator:
                     f"Attribute access is not allowed: {node.attr}"
                 )
 
-            if node.attr.startswith("__") and node.attr.endswith("__"):
+            if (
+                node.attr.startswith("__")
+                and node.attr.endswith("__")
+            ):
                 errors.append(
                     f"Dunder attribute access is not allowed: {node.attr}"
                 )

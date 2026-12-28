@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 interface User {
   id: string;
@@ -52,6 +52,51 @@ interface CodeReview {
   findings: ReviewFinding[];
 }
 
+interface GeneratedTest {
+  id: string;
+  code_review_id: string;
+  file_path: string;
+  test_code: string;
+  status: string;
+}
+
+interface TestCaseReport {
+  node_id: string;
+  outcome: "passed" | "failed" | "skipped" | "error";
+  duration_seconds: number;
+  failure_details: string | null;
+}
+
+interface TestCollectionError {
+  node_id: string;
+  details: string;
+}
+
+interface TestExecutionReport {
+  total_tests: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  errors: number;
+  duration_seconds: number;
+  tests: TestCaseReport[];
+  timed_out: boolean;
+  output_truncated: boolean;
+  collection_errors: TestCollectionError[];
+}
+
+interface TestRun {
+  id: string;
+  code_review_id: string;
+  status: string;
+  exit_code: number | null;
+  execution_summary: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  report: TestExecutionReport | null;
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
 export default function DashboardPage() {
@@ -68,6 +113,18 @@ export default function DashboardPage() {
   const [reviewHistoryLoading, setReviewHistoryLoading] = useState(false);
   const [reviewLoading, setReviewLoading] = useState<string | null>(null);
   const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({});
+  const [generatedTests, setGeneratedTests] = useState<
+  Record<string, GeneratedTest[]>
+  >({});
+  const [generatingTests, setGeneratingTests] = useState<string | null>(null);
+  const [generationErrors, setGenerationErrors] = useState<
+  Record<string, string>
+  >({});
+  const [testRuns, setTestRuns] = useState<Record<string, TestRun[]>>({});
+  const [executingTests, setExecutingTests] = useState<string | null>(null);
+  const [executionErrors, setExecutionErrors] = useState<
+    Record<string, string>
+  >({});
 
   async function loadRepositories() {
   setRepositoriesLoading(true);
@@ -127,7 +184,67 @@ async function loadPullRequests() {
   }
 }
 
-    async function loadReviewHistory() {
+ const loadTestRunHistory = useCallback(async (reviewIds: string[]) => {
+  const results = await Promise.all(
+    reviewIds.map(async (reviewId) => {
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/reviews/${reviewId}/test-runs`,
+          {
+            method: "GET",
+            credentials: "include",
+            cache: "no-store",
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`Unable to load test runs for ${reviewId}`);
+        }
+
+        const data: TestRun[] = await response.json();
+
+        return [reviewId, data] as const;
+      } catch (error) {
+        console.error("Test-run history loading failed:", error);
+        return [reviewId, []] as const;
+      }
+    })
+  );
+
+    setTestRuns(Object.fromEntries(results));
+}, []);
+
+  const loadGeneratedTestHistory = useCallback(async (reviewIds: string[]) => {
+  const results = await Promise.all(
+    reviewIds.map(async (reviewId) => {
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/reviews/${reviewId}/generated-tests`,
+          {
+            method: "GET",
+            credentials: "include",
+            cache: "no-store",
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`Unable to load generated tests for ${reviewId}`);
+        }
+
+        const data: GeneratedTest[] = await response.json();
+
+        return [reviewId, data] as const;
+      } catch (error) {
+        console.error("Generated-test history loading failed:", error);
+        return [reviewId, []] as const;
+      }
+    })
+  );
+
+  setGeneratedTests(Object.fromEntries(results));
+}, []);
+
+  const loadReviewHistory = useCallback(async () => {
   setReviewHistoryLoading(true);
 
   try {
@@ -152,12 +269,21 @@ async function loadPullRequests() {
     }
 
     setReviews(latestReviews);
+    const reviewIds = Object.values(latestReviews).map(
+      (review) => review.id
+    );
+
+    await Promise.all([
+      loadTestRunHistory(reviewIds),
+      loadGeneratedTestHistory(reviewIds),
+    ]);
   } catch (error) {
     console.error("Review history loading failed:", error);
   } finally {
     setReviewHistoryLoading(false);
   }
-}
+}, [loadGeneratedTestHistory, loadTestRunHistory]);
+
 
     async function handleSyncPullRequests() {
   setPullRequestsLoading(true);
@@ -241,6 +367,99 @@ async function loadPullRequests() {
   }
 }
 
+    async function handleGenerateTests(reviewId: string) {
+  setGeneratingTests(reviewId);
+
+  setGenerationErrors((previous) => ({
+    ...previous,
+    [reviewId]: "",
+  }));
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/reviews/${reviewId}/generate-tests`,
+      {
+        method: "POST",
+        credentials: "include",
+      }
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(
+        data?.detail || "Unable to generate tests. Please try again."
+      );
+    }
+
+    const data: GeneratedTest[] = await response.json();
+
+    setGeneratedTests((previous) => ({
+      ...previous,
+      [reviewId]: data,
+    }));
+  } catch (error) {
+    setGenerationErrors((previous) => ({
+      ...previous,
+      [reviewId]:
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+    }));
+  } finally {
+    setGeneratingTests(null);
+  }
+}
+
+
+    async function handleExecuteTests(reviewId: string) {
+  setExecutingTests(reviewId);
+
+  setExecutionErrors((previous) => ({
+    ...previous,
+    [reviewId]: "",
+  }));
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/reviews/${reviewId}/execute-tests`,
+      {
+        method: "POST",
+        credentials: "include",
+      }
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+
+      throw new Error(
+        data?.detail || "Unable to execute tests. Please try again."
+      );
+    }
+
+    const data: TestRun = await response.json();
+
+    setTestRuns((previous) => ({
+      ...previous,
+      [reviewId]: [
+        data,
+        ...(previous[reviewId] || []).filter(
+          (run) => run.id !== data.id
+        ),
+      ],
+    }));
+  } catch (error) {
+    setExecutionErrors((previous) => ({
+      ...previous,
+      [reviewId]:
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+    }));
+  } finally {
+    setExecutingTests(null);
+  }
+}
+
     async function handleSyncRepositories() {
   setRepositoriesLoading(true);
   setRepositoryError("");
@@ -308,7 +527,7 @@ async function loadPullRequests() {
     }
 
     loadUser();
-  }, []);
+    }, [loadReviewHistory]);
 
   async function handleLogout() {
     try {
@@ -639,11 +858,180 @@ async function loadPullRequests() {
         );
       })}
 
-      {reviews[pullRequest.id].findings.length === 0 && (
+            {reviews[pullRequest.id].findings.length === 0 && (
         <p className="rounded-lg border border-white/10 p-4 text-sm text-emerald-400">
           No issues were identified in this review.
         </p>
       )}
+    </div>
+
+    {/* AI-Generated Unit Tests */}
+    <div className="mt-6 border-t border-white/10 pt-5">
+      <button
+        onClick={() => handleGenerateTests(reviews[pullRequest.id].id)}
+        disabled={generatingTests === reviews[pullRequest.id].id}
+        className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {generatingTests === reviews[pullRequest.id].id
+          ? "Generating Tests..."
+          : "Generate Unit Tests"}
+      </button>
+
+      {generationErrors[reviews[pullRequest.id].id] && (
+        <p className="mt-3 text-sm text-red-400">
+          {generationErrors[reviews[pullRequest.id].id]}
+        </p>
+      )}
+
+      {generatedTests[reviews[pullRequest.id].id]?.map((test) => (
+        <div
+          key={test.id}
+          className="mt-4 rounded-lg border border-white/10 bg-[#080d18] p-4"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium text-slate-200">
+              {test.file_path}
+            </p>
+
+            <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-300">
+              {test.status}
+            </span>
+          </div>
+
+          <pre className="max-h-96 overflow-auto rounded-md bg-slate-900 p-4 text-xs leading-6 text-slate-300">
+            <code>{test.test_code}</code>
+          </pre>
+        </div>
+      ))}
+
+                  {/* Docker Test Execution */}
+      <div className="mt-6 border-t border-white/10 pt-5">
+        <button
+          onClick={() => handleExecuteTests(reviews[pullRequest.id].id)}
+          disabled={
+            executingTests === reviews[pullRequest.id].id ||
+            !generatedTests[reviews[pullRequest.id].id]?.length
+          }
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {executingTests === reviews[pullRequest.id].id
+            ? "Executing Tests in Docker..."
+            : "Execute Tests"}
+        </button>
+
+        {executionErrors[reviews[pullRequest.id].id] && (
+          <p className="mt-3 text-sm text-red-400">
+            {executionErrors[reviews[pullRequest.id].id]}
+          </p>
+        )}
+
+        {testRuns[reviews[pullRequest.id].id]?.map((run) => (
+          <div
+            key={run.id}
+            className="mt-4 rounded-lg border border-white/10 bg-[#080d18] p-4"
+          >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h4 className="font-semibold text-white">
+                Test Execution Report
+              </h4>
+
+              <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-300">
+                {run.status}
+              </span>
+            </div>
+
+            <p className="mb-3 text-sm text-slate-400">
+              {run.execution_summary || "Execution completed."}
+            </p>
+
+            {run.report && (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  {[
+                    { label: "Total", value: run.report.total_tests },
+                    { label: "Passed", value: run.report.passed },
+                    { label: "Failed", value: run.report.failed },
+                    { label: "Skipped", value: run.report.skipped },
+                    { label: "Errors", value: run.report.errors },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-lg bg-slate-900 p-3"
+                    >
+                      <p className="text-xs text-slate-400">
+                        {item.label}
+                      </p>
+                      <p className="mt-1 text-xl font-semibold text-white">
+                        {item.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="mt-4 text-sm text-slate-400">
+                  Duration: {run.report.duration_seconds.toFixed(2)} seconds
+                </p>
+
+                {run.report.timed_out && (
+                  <p className="mt-3 text-sm text-amber-400">
+                    Execution timed out.
+                  </p>
+                )}
+
+                {run.report.output_truncated && (
+                  <p className="mt-2 text-sm text-amber-400">
+                    Test output was truncated.
+                  </p>
+                )}
+
+                {run.report.tests.map((test, index) => (
+                  <div
+                    key={`${test.node_id}-${index}`}
+                    className="mt-3 rounded-lg border border-white/10 bg-slate-900 p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="break-all text-sm text-slate-200">
+                        {test.node_id}
+                      </p>
+
+                      <span className="text-xs font-medium text-slate-300">
+                        {test.outcome}
+                      </span>
+                    </div>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      {test.duration_seconds.toFixed(3)} seconds
+                    </p>
+
+                    {test.failure_details && (
+                      <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-black/30 p-3 text-xs text-red-300">
+                        {test.failure_details}
+                      </pre>
+                    )}
+                  </div>
+                ))}
+
+                {run.report.collection_errors.map((error, index) => (
+                  <div
+                    key={`${error.node_id}-${index}`}
+                    className="mt-3 rounded-lg border border-red-500/20 bg-red-500/5 p-3"
+                  >
+                    <p className="text-sm font-medium text-red-300">
+                      Collection Error
+                    </p>
+                    <p className="mt-1 text-xs text-slate-300">
+                      {error.node_id}
+                    </p>
+                    <pre className="mt-2 whitespace-pre-wrap text-xs text-red-300">
+                      {error.details}
+                    </pre>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   </div>
 )}

@@ -54,10 +54,44 @@ TEST GENERATION OBJECTIVES:
 6. Prefer isolated tests with appropriate mocks for external services.
 7. Follow standard Python and pytest conventions.
 8. Avoid duplicate or redundant test cases.
-9. Do not invent functions, classes, or APIs that are not supported
-   by the supplied evidence.
-10. Do not generate tests that merely assert True or repeat the
+9. Every generated test file must have a unique file_path.
+10. Never return two test records with the same file_path.
+11. Group related test functions into a single test file.
+12. Use descriptive filenames based on the functionality being tested.
+13. Do not invent functions, classes, or APIs that are not supported
+    by the supplied evidence.
+14. Do not generate tests that merely assert True or repeat the
     implementation's logic without testing meaningful behavior.
+
+GENERATED TEST SECURITY RESTRICTIONS:
+
+1. Never import or use os, sys, subprocess, socket, or other
+   operating-system or process-control modules.
+
+2. Never use open(), eval(), exec(), compile(), or __import__().
+
+3. Never execute shell commands or launch external processes.
+
+4. Never access the real filesystem directly.
+
+5. Never read, write, delete, or modify files outside the
+   generated test code's in-memory test data.
+
+6. Use unittest.mock, Mock, MagicMock, and patch to simulate
+   file operations and external dependencies.
+
+7. Prefer in-memory data and mocked return values over actual
+   filesystem operations.
+
+8. Do not bypass security restrictions through aliases,
+   indirect imports, dynamic imports, or attribute access.
+
+9. Generated code must comply with CodeGuardian's
+   GeneratedTestValidator security restrictions.
+
+10. If a test scenario requires a prohibited operation,
+    replace that operation with a safe mock rather than
+    attempting to perform it.
 
 CODE REQUIREMENTS:
 
@@ -81,6 +115,9 @@ The response must contain:
 - A concise summary of the generated tests.
 - Between 1 and 20 test files.
 - A valid tests/ file path for each generated file.
+- Every file path must be unique across the complete response.
+- Combine related test cases into one file rather than creating
+  multiple records for the same file.
 - Complete Python test code for each file.
 
 Return only the structured response.

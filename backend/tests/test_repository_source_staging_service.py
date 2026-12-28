@@ -124,6 +124,8 @@ def test_skip_excluded_directories():
     assert [item["path"] for item in result] == ["app/main.py"]
 
 
+
+
 def test_skip_sensitive_filenames():
     tree = make_tree(
         make_blob("app/.env.py"),
@@ -146,8 +148,6 @@ def test_skip_sensitive_filenames():
         "app/./main.py",
         "app\\main.py",
         "C:/outside.py",
-        ".hidden/main.py",
-        "app/.hidden.py",
         "",
     ],
 )
@@ -391,13 +391,27 @@ def test_reject_duplicate_directory_and_file_paths():
         RepositorySourceStagingService.select_source_files(tree)
 
 
-def test_reject_unknown_hidden_directory():
+def test_skip_unknown_hidden_directory():
     tree = make_tree(
         make_directory(".private"),
+        make_blob(".private/secret.py"),
+        make_blob("app/main.py"),
     )
 
-    with pytest.raises(RepositorySourceStagingError):
-        RepositorySourceStagingService.select_source_files(tree)
+    result = RepositorySourceStagingService.select_source_files(tree)
+
+    assert [item["path"] for item in result] == ["app/main.py"]
+
+def test_skip_hidden_python_files():
+    tree = make_tree(
+        make_blob(".hidden.py"),
+        make_blob("app/.private.py"),
+        make_blob("app/main.py"),
+    )
+
+    result = RepositorySourceStagingService.select_source_files(tree)
+
+    assert [item["path"] for item in result] == ["app/main.py"]
 
 @pytest.mark.anyio
 async def test_get_repository_source_success(

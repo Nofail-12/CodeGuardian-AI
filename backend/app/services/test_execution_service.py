@@ -1,4 +1,4 @@
-
+import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -26,6 +26,7 @@ from app.services.sandbox_workspace_service import (
     SandboxWorkspaceService,
 )
 
+logger = logging.getLogger(__name__)
 
 
 class TestExecutionServiceError(Exception):
@@ -148,6 +149,11 @@ class TestExecutionService:
             ) from exc
 
         if not validation.is_valid:
+            logger.warning(
+                "Generated test validation rejected files: %s",
+                validation.errors,
+            )
+
             raise TestExecutionValidationError(
                 "Generated tests failed safety validation."
             )
@@ -235,6 +241,18 @@ class TestExecutionService:
 
         except Exception as exc:
             self.db.rollback()
+            cause = exc.__cause__
+
+            logger.error(
+                "Test execution failed: %s; reason: %s; cause: %s",
+                type(exc).__name__,
+                (
+                    str(exc)
+                    if isinstance(exc, RepositorySourceStagingError)
+                    else "See exception cause"
+                ),
+                type(cause).__name__ if cause else "None",
+            )
 
             test_run = self.test_run_repository.get_by_id(
                 test_run_id

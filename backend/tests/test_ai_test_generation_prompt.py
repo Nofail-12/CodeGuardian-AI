@@ -224,3 +224,41 @@ def test_prompt_includes_only_allowlisted_file_fields():
     assert "print" in prompt.user_content
     assert "unexpected_secret" not in prompt.user_content
     assert "must-not-be-included" not in prompt.user_content
+
+
+def test_system_instruction_requires_unique_test_file_paths():
+    prompt = AITestGenerationPromptBuilder.build(
+        repository="owner/project",
+        pull_request_number=1,
+        pull_request_title="Test",
+        base_sha="base",
+        head_sha="head",
+        files=[],
+    )
+
+    instruction = prompt.system_instruction.lower()
+
+    assert "unique file_path" in instruction
+    assert "same file_path" in instruction
+    assert "group related test functions into a single test file" in instruction
+
+
+def test_system_instruction_enforces_generated_test_security_restrictions():
+    prompt = AITestGenerationPromptBuilder.build(
+        repository="owner/project",
+        pull_request_number=1,
+        pull_request_title="Test",
+        base_sha="base",
+        head_sha="head",
+        files=[],
+    )
+
+    instruction = prompt.system_instruction.lower()
+
+    assert "never import or use os" in instruction
+    assert "never use open()" in instruction
+    assert "never access the real filesystem directly" in instruction
+    assert "unittest.mock" in instruction
+    assert "magicmock" in instruction
+    assert "generatedtestvalidator" in instruction
+    assert "safe mock" in instruction

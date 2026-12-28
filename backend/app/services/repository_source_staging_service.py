@@ -267,11 +267,9 @@ class RepositorySourceStagingService:
             ):
                 continue
 
-            # Reject hidden paths not covered by an explicit exclusion.
+            # Skip all hidden paths during source staging.
             if any(part.startswith(".") for part in parts):
-                raise RepositorySourceStagingError(
-                    "Repository contains an unsupported hidden path."
-                )
+                continue
 
             # Directory entries have been validated; they are not downloaded.
             if is_directory:
