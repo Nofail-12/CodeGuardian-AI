@@ -42,6 +42,7 @@ def test_provider_initializes_successfully():
 
         mock_settings.return_value.GEMINI_API_KEY = "test-api-key"
         mock_settings.return_value.GEMINI_MODEL = "gemini-test-model"
+        mock_settings.return_value.GEMINI_FALLBACK_MODEL = "gemini-fallback-test-model"
 
         provider = GeminiProvider()
 
@@ -50,6 +51,7 @@ def test_provider_initializes_successfully():
         )
 
         assert provider.model_name == "gemini-test-model"
+        assert provider.fallback_model == "gemini-fallback-test-model"
 
 
 def test_provider_rejects_missing_api_key():
@@ -126,6 +128,10 @@ def create_provider(mock_response=None, side_effect=None):
         "app.services.gemini_provider.get_settings"
     ) as mock_settings:
         mock_settings.return_value.GEMINI_API_KEY = "test-api-key"
+        mock_settings.return_value.GEMINI_MODEL = "gemini-test-model"
+        mock_settings.return_value.GEMINI_FALLBACK_MODEL = (
+            "gemini-fallback-test-model"
+        )
 
         with patch(
             "app.services.gemini_provider.genai.Client",
@@ -145,6 +151,10 @@ async def test_authentication_errors(status_code):
 
     with pytest.raises(GeminiAuthenticationError):
         await provider.generate_review(create_review_prompt())
+    assert (
+        provider.client.aio.models.generate_content.await_count
+        == 1
+    )
 
 
 @pytest.mark.anyio
@@ -309,6 +319,10 @@ async def test_generate_tests_authentication_errors(status_code):
         await provider.generate_tests(
             create_test_generation_prompt()
         )
+    assert (
+        provider.client.aio.models.generate_content.await_count
+        == 1
+    )
 
 
 @pytest.mark.anyio
@@ -321,6 +335,10 @@ async def test_generate_tests_rate_limit_error():
         await provider.generate_tests(
             create_test_generation_prompt()
         )
+    assert (
+        provider.client.aio.models.generate_content.await_count
+        == 1
+    )
 
 
 @pytest.mark.anyio
@@ -513,6 +531,7 @@ async def test_generate_review_stops_after_max_retries():
             errors.ServerError(503, {}),
             errors.ServerError(503, {}),
             errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
         ]
     )
 
@@ -523,9 +542,112 @@ async def test_generate_review_stops_after_max_retries():
         with pytest.raises(GeminiUnavailableError):
             await provider.generate_review(create_review_prompt())
 
-    assert provider.client.aio.models.generate_content.await_count == 3
+    assert (
+        provider.client.aio.models.generate_content.await_count
+        == 4
+    )
     assert mock_sleep.await_count == 2
 
+@pytest.mark.anyio
+async def test_generate_review_uses_fallback_model_after_primary_failure():
+    mock_response = MagicMock()
+    mock_response.text = (
+        '{"summary": "Fallback review succeeded.", "findings": []}'
+    )
+
+    provider = create_provider(
+        mock_response=mock_response,
+        side_effect=[
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+            mock_response,
+        ],
+    )
+
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ):
+        result = await provider.generate_review(
+            create_review_prompt()
+        )
+
+    calls = (
+        provider.client.aio.models.generate_content.await_args_list
+    )
+
+    assert result.summary == "Fallback review succeeded."
+    assert len(calls) == 4
+    assert calls[0].kwargs["model"] == "gemini-test-model"
+    assert calls[3].kwargs["model"] == "gemini-fallback-test-model"
+
+@pytest.mark.anyio
+async def test_generate_tests_uses_fallback_model_after_primary_failure():
+    mock_response = MagicMock()
+    mock_response.text = """
+    {
+        "summary": "Fallback test generation succeeded.",
+        "tests": [
+            {
+                "file_path": "tests/test_auth.py",
+                "test_code": "def test_auth():\\n    assert True"
+            }
+        ]
+    }
+    """
+
+    provider = create_provider(
+        mock_response=mock_response,
+        side_effect=[
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+            mock_response,
+        ],
+    )
+
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ):
+        result = await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+    calls = (
+        provider.client.aio.models.generate_content.await_args_list
+    )
+
+    assert result.summary == "Fallback test generation succeeded."
+    assert len(calls) == 4
+    assert calls[0].kwargs["model"] == "gemini-test-model"
+    assert calls[3].kwargs["model"] == "gemini-fallback-test-model"
+
+@pytest.mark.anyio
+async def test_generate_review_does_not_use_fallback_when_disabled():
+    provider = create_provider(
+        side_effect=[
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+        ],
+    )
+    provider.fallback_model = None
+
+    with (
+        patch(
+            "app.services.gemini_provider.asyncio.sleep",
+            new_callable=AsyncMock,
+        ),
+        pytest.raises(GeminiUnavailableError),
+    ):
+        await provider.generate_review(create_review_prompt())
+
+    assert (
+        provider.client.aio.models.generate_content.await_count
+        == 3
+    )
 
 @pytest.mark.anyio
 async def test_generate_tests_retries_after_network_error():

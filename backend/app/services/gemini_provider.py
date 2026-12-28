@@ -183,6 +183,54 @@ async def _generate_with_retry(
 
             await asyncio.sleep(delay)
 
+async def _generate_with_fallback(
+    generate_content,
+    primary_model: str,
+    fallback_model: str | None,
+    **kwargs,
+):
+    """Retry the primary model, then try a fallback on temporary failures."""
+
+    try:
+        return await _generate_with_retry(
+            generate_content,
+            model=primary_model,
+            **kwargs,
+        )
+
+    except (
+        errors.ServerError,
+        httpx2.TimeoutException,
+        httpx2.ConnectError,
+    ) as exc:
+        is_temporary_server_error = (
+            isinstance(exc, errors.ServerError)
+            and exc.code in (500, 502, 503, 504)
+        )
+
+        is_network_error = isinstance(
+            exc,
+            (httpx2.TimeoutException, httpx2.ConnectError),
+        )
+
+        if not (is_temporary_server_error or is_network_error):
+            raise
+
+        if not fallback_model or fallback_model == primary_model:
+            raise
+
+        logger.warning(
+            "Primary Gemini model %s remains unavailable. "
+            "Trying fallback model %s.",
+            primary_model,
+            fallback_model,
+        )
+
+        return await generate_content(
+            model=fallback_model,
+            **kwargs,
+        )
+
 class GeminiProvider:
     """Handles communication with the Google Gemini API."""
 
@@ -199,6 +247,7 @@ class GeminiProvider:
         )
 
         self.model_name = settings.GEMINI_MODEL
+        self.fallback_model = settings.GEMINI_FALLBACK_MODEL
 
     async def generate_review(
         self,
@@ -207,9 +256,10 @@ class GeminiProvider:
         """Generate a structured code review using Gemini."""
 
         try:
-            response = await _generate_with_retry(
+            response = await _generate_with_fallback(
                 self.client.aio.models.generate_content,
-                model=self.model_name,
+                primary_model=self.model_name,
+                fallback_model=self.fallback_model,
                 contents=prompt.user_content,
                 config=types.GenerateContentConfig(
                     system_instruction=prompt.system_instruction,
@@ -273,9 +323,10 @@ class GeminiProvider:
         """Generate structured pytest files using Gemini."""
 
         try:
-            response = await _generate_with_retry(
+            response = await _generate_with_fallback(
                 self.client.aio.models.generate_content,
-                model=self.model_name,
+                primary_model=self.model_name,
+                fallback_model=self.fallback_model,
                 contents=prompt.user_content,
                 config=types.GenerateContentConfig(
                     system_instruction=prompt.system_instruction,

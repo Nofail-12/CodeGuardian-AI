@@ -20,3 +20,18 @@ def test_empty_credentials_are_none():
     assert settings.GEMINI_API_KEY is None
     assert settings.GITHUB_CLIENT_ID is None
     assert settings.GITHUB_CLIENT_SECRET is None
+
+def test_gemini_fallback_model_has_default():
+    settings = Settings(_env_file=None)
+
+    assert settings.GEMINI_MODEL == "gemini-3.8-flash"
+    assert settings.GEMINI_FALLBACK_MODEL == "gemini-3.7-flash"
+
+
+def test_gemini_fallback_model_can_be_disabled():
+    settings = Settings(
+        _env_file=None,
+        GEMINI_FALLBACK_MODEL=None,
+    )
+
+    assert settings.GEMINI_FALLBACK_MODEL is None

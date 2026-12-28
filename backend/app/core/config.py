@@ -38,6 +38,7 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: str | None = Field(default=None, repr=False)
     GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_FALLBACK_MODEL: str | None = "gemini-3.7-flash"
 
     GITHUB_CLIENT_ID: str | None = None
     GITHUB_CLIENT_SECRET: str | None = Field(
