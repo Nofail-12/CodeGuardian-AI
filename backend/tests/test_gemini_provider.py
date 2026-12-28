@@ -173,8 +173,12 @@ async def test_server_error():
         side_effect=errors.ServerError(500, {})
     )
 
-    with pytest.raises(GeminiUnavailableError):
-        await provider.generate_review(create_review_prompt())
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ):
+        with pytest.raises(GeminiUnavailableError):
+            await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -183,8 +187,12 @@ async def test_network_error():
         side_effect=httpx2.ConnectError("Connection failed")
     )
 
-    with pytest.raises(GeminiUnavailableError):
-        await provider.generate_review(create_review_prompt())
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ):
+        with pytest.raises(GeminiUnavailableError):
+            await provider.generate_review(create_review_prompt())
 
 
 @pytest.mark.anyio
@@ -333,10 +341,14 @@ async def test_generate_tests_server_error():
         side_effect=errors.ServerError(500, {})
     )
 
-    with pytest.raises(GeminiUnavailableError):
-        await provider.generate_tests(
-            create_test_generation_prompt()
-        )
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ):
+        with pytest.raises(GeminiUnavailableError):
+            await provider.generate_tests(
+                create_test_generation_prompt()
+            )
 
 
 @pytest.mark.anyio
@@ -345,10 +357,14 @@ async def test_generate_tests_network_error():
         side_effect=httpx2.ConnectError("Connection failed")
     )
 
-    with pytest.raises(GeminiUnavailableError):
-        await provider.generate_tests(
-            create_test_generation_prompt()
-        )
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ):
+        with pytest.raises(GeminiUnavailableError):
+            await provider.generate_tests(
+                create_test_generation_prompt()
+            )
 
 
 @pytest.mark.anyio
@@ -466,3 +482,103 @@ def test_test_generation_response_schema_is_gemini_compatible():
 
     assert test_item.properties["file_path"].type == types.Type.STRING
     assert test_item.properties["test_code"].type == types.Type.STRING
+
+@pytest.mark.anyio
+async def test_generate_review_retries_after_503():
+    mock_response = MagicMock()
+    mock_response.text = '{"summary": "No issues found.", "findings": []}'
+
+    provider = create_provider(
+        side_effect=[
+            errors.ServerError(503, {}),
+            mock_response,
+        ]
+    )
+
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ) as mock_sleep:
+        result = await provider.generate_review(create_review_prompt())
+
+    assert result.summary == "No issues found."
+    assert provider.client.aio.models.generate_content.await_count == 2
+    mock_sleep.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_generate_review_stops_after_max_retries():
+    provider = create_provider(
+        side_effect=[
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+            errors.ServerError(503, {}),
+        ]
+    )
+
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ) as mock_sleep:
+        with pytest.raises(GeminiUnavailableError):
+            await provider.generate_review(create_review_prompt())
+
+    assert provider.client.aio.models.generate_content.await_count == 3
+    assert mock_sleep.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_generate_tests_retries_after_network_error():
+    mock_response = MagicMock()
+    mock_response.text = """
+    {
+        "summary": "Generated tests.",
+        "tests": [
+            {
+                "file_path": "tests/test_auth.py",
+                "test_code": "def test_auth():\\n    assert True"
+            }
+        ]
+    }
+    """
+
+    provider = create_provider(
+        side_effect=[
+            httpx2.ConnectError("Connection failed"),
+            mock_response,
+        ]
+    )
+
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ) as mock_sleep:
+        result = await provider.generate_tests(
+            create_test_generation_prompt()
+        )
+
+    assert result.summary == "Generated tests."
+    assert provider.client.aio.models.generate_content.await_count == 2
+    mock_sleep.assert_awaited_once()
+
+@pytest.mark.anyio
+async def test_generate_review_retries_after_timeout():
+    mock_response = MagicMock()
+    mock_response.text = '{"summary": "No issues found.", "findings": []}'
+
+    provider = create_provider(
+        side_effect=[
+            httpx2.TimeoutException("Request timed out"),
+            mock_response,
+        ]
+    )
+
+    with patch(
+        "app.services.gemini_provider.asyncio.sleep",
+        new_callable=AsyncMock,
+    ) as mock_sleep:
+        result = await provider.generate_review(create_review_prompt())
+
+    assert result.summary == "No issues found."
+    assert provider.client.aio.models.generate_content.await_count == 2
+    mock_sleep.assert_awaited_once()

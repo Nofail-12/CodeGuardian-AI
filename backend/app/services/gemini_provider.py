@@ -3,6 +3,11 @@ from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
 
+import asyncio
+import random
+
+import logging
+
 from app.schemas.ai_test_generation import AITestGenerationResponse
 from app.services.ai_test_generation_prompt import TestGenerationPrompt
 
@@ -10,6 +15,8 @@ from app.core.config import get_settings
 from app.schemas.ai_review import AIReviewResponse
 
 from app.services.ai_review_prompt import ReviewPrompt
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiProviderError(Exception):
@@ -115,6 +122,67 @@ def _test_generation_response_schema() -> types.Schema:
         required=["summary", "tests"],
     )
 
+async def _generate_with_retry(
+    generate_content,
+    **kwargs,
+):
+    """Retry temporary Gemini service and network failures."""
+
+    delays = (2, 4)
+
+    for attempt in range(3):
+        try:
+            return await generate_content(**kwargs)
+
+        except errors.ServerError as exc:
+            if exc.code not in (500, 502, 503, 504):
+                raise
+
+            if attempt == 2:
+                raise
+
+            delay = delays[attempt] + random.uniform(0, 0.5)
+
+            logger.warning(
+                "Gemini temporarily unavailable (HTTP %s). "
+                "Retrying attempt %s/3 in %.2f seconds.",
+                exc.code,
+                attempt + 2,
+                delay,
+            )
+
+            await asyncio.sleep(delay)
+
+        except httpx2.TimeoutException:
+            if attempt == 2:
+                raise
+
+            delay = delays[attempt] + random.uniform(0, 0.5)
+
+            logger.warning(
+                "Gemini request timed out. Retrying attempt %s/3 "
+                "in %.2f seconds.",
+                attempt + 2,
+                delay,
+            )
+
+            await asyncio.sleep(delay)
+
+        except httpx2.ConnectError:
+            if attempt == 2:
+                raise
+
+            delay = delays[attempt] + random.uniform(0, 0.5)
+
+            logger.warning(
+                "Gemini connection failed. Retrying attempt %s/3 "
+                "in %.2f seconds.",
+                attempt + 2,
+                delay,
+            )
+
+            await asyncio.sleep(delay)
+
 class GeminiProvider:
     """Handles communication with the Google Gemini API."""
 
@@ -139,13 +207,17 @@ class GeminiProvider:
         """Generate a structured code review using Gemini."""
 
         try:
-            response = await self.client.aio.models.generate_content(
+            response = await _generate_with_retry(
+                self.client.aio.models.generate_content,
                 model=self.model_name,
                 contents=prompt.user_content,
                 config=types.GenerateContentConfig(
                     system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
                     response_schema=_review_response_schema(),
+                    thinking_config=types.ThinkingConfig(
+                        thinking_level="LOW"
+                    ),
                 ),
             )
 
@@ -201,13 +273,17 @@ class GeminiProvider:
         """Generate structured pytest files using Gemini."""
 
         try:
-            response = await self.client.aio.models.generate_content(
+            response = await _generate_with_retry(
+                self.client.aio.models.generate_content,
                 model=self.model_name,
                 contents=prompt.user_content,
                 config=types.GenerateContentConfig(
                     system_instruction=prompt.system_instruction,
                     response_mime_type="application/json",
                     response_schema=_test_generation_response_schema(),
+                    thinking_config=types.ThinkingConfig(
+                        thinking_level="LOW"
+                    ),
                 ),
             )
 
@@ -227,11 +303,19 @@ class GeminiProvider:
             ) from exc
 
         except errors.ServerError as exc:
+            logger.error(
+                "Gemini test generation server error. HTTP status: %s",
+                exc.code,
+            )
             raise GeminiUnavailableError(
                 "Gemini service is temporarily unavailable."
             ) from exc
 
         except httpx2.HTTPError as exc:
+            logger.error(
+                "Gemini test generation network error: %s",
+                type(exc).__name__,
+            )
             raise GeminiUnavailableError(
                 "Could not connect to the Gemini service."
             ) from exc
