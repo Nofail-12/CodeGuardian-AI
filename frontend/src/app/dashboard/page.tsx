@@ -2,6 +2,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import TestAnalyticsPanel from "@/components/analytics/TestAnalyticsPanel";
+import type { TestAnalyticsResponse } from "@/components/analytics/types";
 
 interface User {
   id: string;
@@ -124,6 +126,18 @@ export default function DashboardPage() {
   const [executingTests, setExecutingTests] = useState<string | null>(null);
   const [executionErrors, setExecutionErrors] = useState<
     Record<string, string>
+  >({});
+  const [analytics, setAnalytics] = useState<
+    Record<string, TestAnalyticsResponse>
+  >({});
+  const [analyticsLoading, setAnalyticsLoading] = useState<
+    Record<string, boolean>
+  >({});
+  const [analyticsErrors, setAnalyticsErrors] = useState<
+    Record<string, string>
+  >({});
+  const [analyticsLimits, setAnalyticsLimits] = useState<
+    Record<string, number>
   >({});
 
   async function loadRepositories() {
@@ -459,6 +473,57 @@ async function loadPullRequests() {
     setExecutingTests(null);
   }
 }
+
+    async function handleLoadAnalytics(reviewId: string) {
+    const limit = analyticsLimits[reviewId] ?? 30;
+
+    setAnalyticsLoading((previous) => ({
+      ...previous,
+      [reviewId]: true,
+    }));
+
+    setAnalyticsErrors((previous) => ({
+      ...previous,
+      [reviewId]: "",
+    }));
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/reviews/${reviewId}/analytics?limit=${limit}`,
+        {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+        },
+      );
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(
+          data?.detail || "Unable to load test analytics.",
+        );
+      }
+
+      setAnalytics((previous) => ({
+        ...previous,
+        [reviewId]: data as TestAnalyticsResponse,
+      }));
+    } catch (error) {
+      setAnalyticsErrors((previous) => ({
+        ...previous,
+        [reviewId]:
+          error instanceof Error
+            ? error.message
+            : "Unable to load test analytics.",
+      }));
+    } finally {
+      setAnalyticsLoading((previous) => ({
+        ...previous,
+        [reviewId]: false,
+      }));
+    }
+  }
 
     async function handleSyncRepositories() {
   setRepositoriesLoading(true);
@@ -1031,8 +1096,29 @@ async function loadPullRequests() {
             )}
           </div>
         ))}
-      </div>
+           </div>
     </div>
+
+    {/* Test Analytics Dashboard */}
+    <TestAnalyticsPanel
+      analytics={analytics[reviews[pullRequest.id].id]}
+      loading={
+        analyticsLoading[reviews[pullRequest.id].id] ?? false
+      }
+      error={
+        analyticsErrors[reviews[pullRequest.id].id] ?? ""
+      }
+      limit={analyticsLimits[reviews[pullRequest.id].id] ?? 30}
+      onLoad={() =>
+        handleLoadAnalytics(reviews[pullRequest.id].id)
+      }
+      onLimitChange={(limit) =>
+        setAnalyticsLimits((previous) => ({
+          ...previous,
+          [reviews[pullRequest.id].id]: limit,
+        }))
+      }
+    />
   </div>
 )}
                   </div>
